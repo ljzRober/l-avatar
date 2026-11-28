@@ -20,6 +20,7 @@ from . import memory as mem_mod
 from . import projects as proj_mod
 from . import supervise as sup_mod
 from . import auth
+from . import book_reader
 from . import mcp_server as mcp_srv
 
 # 注意: 模型必须定义在模块级。若定义在 create_app 内部, 配合
@@ -225,6 +226,48 @@ def create_app(db_path: Optional[str] = None):
         return FileResponse(frontend / "ask.html",
                             headers={"Cache-Control": "no-store"})
 
+    @app.get("/book")
+    def book_page():
+        return FileResponse(frontend / "book.html", headers={"Cache-Control": "no-store"})
+
+    def readable_book(conn, name, version):
+        try:
+            return book_reader.open_book(conn, name, version)
+        except KeyError:
+            raise HTTPException(404, "书籍或版本不存在")
+        except (book_reader.BookError, OSError, ValueError) as exc:
+            raise HTTPException(422, str(exc))
+
+    @app.get("/api/evolution/book/manifest")
+    def book_manifest(name: str, version: Optional[int] = None,
+                      conn: sqlite3.Connection = Depends(get_db)):
+        book, metadata = readable_book(conn, name, version)
+        project = conn.execute("SELECT name FROM projects WHERE id=?", (metadata["project_id"],)).fetchone()
+        return {**metadata, **book.contents(), "project_name": project[0] if project else "全局层"}
+
+    @app.get("/api/evolution/book/chapter")
+    def book_chapter(name: str, chapter: str, version: int,
+                     conn: sqlite3.Connection = Depends(get_db)):
+        book, metadata = readable_book(conn, name, version)
+        try:
+            return {**book.chapter(chapter), "version": metadata["version"]}
+        except KeyError:
+            raise HTTPException(404, "章节不存在")
+
+    @app.get("/api/evolution/book/image")
+    def book_image(name: str, image: str, version: int,
+                   conn: sqlite3.Connection = Depends(get_db)):
+        from fastapi.responses import Response
+        book, metadata = readable_book(conn, name, version)
+        try:
+            data, mime = book.image(image)
+        except KeyError:
+            raise HTTPException(404, "插图不存在")
+        except book_reader.BookError as exc:
+            raise HTTPException(422, str(exc))
+        return Response(data, media_type=mime, headers={"X-Content-Type-Options": "nosniff",
+                         "Cache-Control": "private, max-age=3600"})
+
     @app.get("/api/health")
     def health(conn: sqlite3.Connection = Depends(get_db)):
         return {"ok": True, "backend": llm.backend(),
@@ -394,8 +437,9 @@ def create_app(db_path: Optional[str] = None):
 
     @app.get("/api/evolutions")
     def evolutions(name: Optional[str] = None, include_deleted: bool = False,
+                   include_content: bool = True,
                    conn: sqlite3.Connection = Depends(get_db)):
-        """进化资产目录树 (含 content/size/mtime)。
+        """进化资产目录树；include_content=False 时只列元数据、不读取正文。
 
         响应形状**保持不变** (前端零改动), 但底层已从"扫目录"换成"读版本索引 + blob":
         每个条目额外带 version/hash/kind/untracked, 便于看板展示版本与未收录文件。
@@ -407,8 +451,9 @@ def create_app(db_path: Optional[str] = None):
             else:
                 node["content"] = mem_mod.read_evolution_file(node["name"], conn) or ""
             return node
-        items = [add_content(f) for f in
-                 mem_mod.list_evolution_files(conn, include_deleted=include_deleted)]
+        items = mem_mod.list_evolution_files(conn, include_deleted=include_deleted)
+        if include_content:
+            items = [add_content(f) for f in items]
         return {"items": items}
 
     # ------------------------------------------------ 进化资产: 版本化存储 (服务器权威)
@@ -449,7 +494,7 @@ def create_app(db_path: Optional[str] = None):
         return {"items": evo_mod.manifest_index(conn)}
 
     @app.get("/api/evolution/content")
-    def evo_content(name: str, version: Optional[int] = None,
+    def evo_content(name: str, version: Optional[int] = None, preview: bool = False,
                     conn: sqlite3.Connection = Depends(get_db)):
         """取某版本的原文 (version 省略取当前版本)。
 
@@ -463,8 +508,18 @@ def create_app(db_path: Optional[str] = None):
             raise HTTPException(404, f"进化资产不存在: {name}")
         cur = evo_mod.current(conn, name) or {}
         ok, reason = _editability_of(row)
+        # UI previews bound network/DOM cost; editable files always retain their complete body.
+        # Default API reads stay lossless for CLI/MCP/book recovery.
+        content = row["content"]
+        truncated = False
+        if preview and not ok and content is not None:
+            encoded = content.encode("utf-8")
+            truncated = len(encoded) > 65536
+            if truncated:
+                content = encoded[:65536].decode("utf-8", errors="ignore")
         return {"name": row["name"], "version": row["version"], "hash": row["hash"],
-                "content": row["content"], "ref": row["ref"],
+                "content": content, "ref": row["ref"],
+                "preview_truncated": truncated, "content_bytes": row["size"],
                 "editable": ok, "editable_reason": reason,
                 "base_version": cur.get("version"),
                 "deleted_at": cur.get("deleted_at") or "",

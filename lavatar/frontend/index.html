@@ -185,6 +185,7 @@ a.navbtn:hover { color:var(--fg); border-color:var(--acc); }
               background:#0d1424; color:var(--fg); border:1px solid var(--line);
               border-radius:12px; padding:12px; font-family:var(--mono); font-size:12px;
               line-height:1.6; }
+.evo-reader { flex:1 1 auto; min-height:50vh; width:100%; border:1px solid var(--line); border-radius:12px; }
 .evo-editor:focus-visible { outline:2px solid var(--acc); outline-offset:1px; }
 .evo-note { font-size:12px; color:var(--dim); min-height:17px; line-height:1.5; }
 .evo-note.err { color:var(--warn); }
@@ -447,6 +448,7 @@ pre.out { white-space:pre-wrap; background:#0d1424; border:1px solid var(--line)
         <textarea class="evo-editor" id="evo-editor" spellcheck="false" style="display:none"
                   placeholder="点击左侧条目查看或编辑内容"></textarea>
         <div class="evo-preview" id="evo-preview">点击左侧条目查看内容<br><span style="color:var(--dim)">服务器版本库为权威；可编辑资产可就地改并保存为新版本，历史版本不会被改写。</span></div>
+        <iframe id="evo-reader" class="evo-reader" title="书籍章节阅读" style="display:none"></iframe>
         <div class="evo-hist" id="evo-hist">
           <div class="evo-hhd">
             <span class="evo-htitle">版本历史</span>
@@ -597,7 +599,7 @@ async function loadAll() {
     [p, m, l, pend, evos, gone, tomb] = await Promise.all([
       API.projects(), API.memories('?status=active&limit=500'), API.links(),
       getJSON('/api/pending'),
-      getJSON('/api/evolutions'),
+      getJSON('/api/evolutions?include_content=false'),
       // 回收站是附加信息: 它单独失败不该让整个看板变成"加载失败/鉴权失败"
       // (鉴权真有问题时, 上面的 /api/projects 会先抛, 外层 catch 照样走 AUTH_REQUIRED)
       API.removedProjects().catch(() => []),
@@ -615,8 +617,8 @@ async function loadAll() {
   syncRecycleBadge();
   // 进化资产 (文件式) 并入记忆流, 在「进化」档位按 文件名.类型 显示 (level=evolution)
   EVOS.forEach(e => {
-    MEMS.push({ id: e.name, level: 'evolution', project_id: null,
-                content: (e.content || '') ? (e.name + ' — ' + e.content) : e.name,
+    MEMS.push({ id: e.name, level: 'evolution', project_id: e.project_id == null ? null : e.project_id,
+                content: e.name,
                 created_at: '', evo: e });
   });
   const pn = (pend.items || []).length;
@@ -1082,7 +1084,7 @@ function openMem(mid, above) {
 function openEvo(name) { closeModal(); $('modal').classList.remove('on-top'); openEvoExplorer(name); }
 
 /* ---- 进化资产编辑器 (可编辑性由服务端判定, 前端只镜像) ---- */
-const EVO_REASON = { binary:'二进制内容 · 只读', too_large:'超过可编辑上限 · 只读',
+const EVO_REASON = { book:'书籍阅读 · 只读', binary:'二进制内容 · 只读', too_large:'超过可编辑上限 · 只读',
                      ref:'引用项目仓库文件 · 只读', missing:'内容对象缺失 · 只读' };
 let EVO_CUR = null;    // {name, base_version, editable, loaded, loadedRaw} —— 当前打开资产的写上下文
                        // (loaded = 归一形(LF) 基准, 与 textarea 回读一致; loadedRaw = 服务端原文, 含 CRLF)
@@ -1167,7 +1169,9 @@ function evoSyncChrome() {
   // 编辑器可见 = 内容可写: 历史态只读; 改名模式也不给内容编辑 (确认改名不用这份内容, 见 evoDirty)
   const canEdit = EVO_HIST_VER === 0 && (EVO_MODE === 'new' || (EVO_MODE === 'view' && editable));
   $('evo-editor').style.display = canEdit ? '' : 'none';
-  $('evo-preview').style.display = canEdit ? 'none' : '';   // 与编辑器互补
+  const readingBook = has && !!cur.reader && !editing;
+  $('evo-reader').style.display = readingBook ? '' : 'none';
+  $('evo-preview').style.display = canEdit || readingBook ? 'none' : '';   // 与编辑器互补
   $('evo-nameinput').style.display = editing ? '' : 'none';
   $('evo-cancel').style.display = editing ? '' : 'none';
   $('evo-new').style.display = editing ? 'none' : '';
@@ -1196,6 +1200,13 @@ function evoSyncChrome() {
 }
 function evoSetMode(mode) { EVO_MODE = mode; evoSyncChrome(); }
 
+// This is a text preview, never a complete book rendering or editable partial document.
+function evoPreviewNotice(d) {
+  const size = Number(d.content_bytes) || 0;
+  const book = /\.epub\.b64$/i.test(d.name || '') ? '这是EPUB的Base64编码片段，并非书页。' : '';
+  return `仅预览开头最多64 KiB，完整资产 ${size.toLocaleString()} 字节，原文件未截断。${book}`;
+}
+
 // 渲染 /api/evolution/content 响应: 只写文本/值/状态, 显隐一律交给 evoSyncChrome
 function evoRender(d) {
   const ok = !!d.editable;
@@ -1204,7 +1215,7 @@ function evoRender(d) {
   // 保存必须回传**原文**, 否则服务端看到 hash 变化 -> 凭空多一个版本, 并悄悄改掉整份文件的行尾。
   const raw = d.content || '';
   EVO_CUR = { name: d.name, base_version: d.base_version, editable: ok,
-              loadedRaw: raw, loaded: raw.replace(/\r\n?/g, '\n') };
+              reader: !!d.reader_available, loadedRaw: raw, loaded: raw.replace(/\r\n?/g, '\n') };
   EVO_TOMB = !!d.deleted_at;   // 墓碑资产: 工具条的删除按钮变成「恢复」
   EVO_SEL = d.name;
   EVO_HIST_VER = 0;            // 渲染 = 回到当前版本 (历史预览走 evoHistPreview)
@@ -1216,6 +1227,10 @@ function evoRender(d) {
   evoNote(EVO_TOMB ? '该资产已删除（墓碑）：只读预览，点「恢复」后再编辑。'
          : ok ? `可编辑 · 保存将追加 v${(d.base_version || 0) + 1}，v${d.base_version} 及更早版本不会被改写。`
               : '该资产不可编辑，仅可预览内容。');
+  if (d.reader_available) {
+    evoOpenReader(d.name, d.version);
+    evoNote('按章节阅读；正文与附录图片按需加载，完整文件与引用保持。');
+  } else if (d.preview_truncated) evoNote(evoPreviewNotice(d));
   evoSyncChrome();
 }
 
@@ -1243,6 +1258,25 @@ function evoConfirmDiscard(what) {
   if (!evoDirty()) return true;
   return confirm(evoDirtySubject() + ' 有未保存的输入，' + what + '会放弃它们。要继续吗？');
 }
+// Reader URLs contain only asset identity/version. Credentials stay out of URLs.
+function evoOpenReader(name, version) {
+  const base = (window.LAVATAR_API_BASE || '').replace(/\/+$/, '');
+  $('evo-reader').src = base + '/book?name=' + encodeURIComponent(name) + '&version=' + Number(version);
+}
+window.addEventListener('message', e => {
+  const frame = $('evo-reader');
+  if (!frame || e.source !== frame.contentWindow || !e.data || e.data.type !== 'lavatar-reader-ready') return;
+  const origin = new URL(frame.src, window.location.href).origin;
+  if (e.origin !== origin) return;
+  const key = localStorage.getItem('lavatar_api_key') || '';
+  frame.contentWindow.postMessage({type:'lavatar-reader-key', key}, origin);
+});
+function evoContentURL(name, version) {
+  const book = /\.epub\.b64$/i.test(name);
+  return (book ? '/api/evolution/book/manifest?name=' : '/api/evolution/content?name=') + encodeURIComponent(name)
+    + (version ? '&version=' + Number(version) : '') + (book ? '' : '&preview=true');
+}
+
 // 用户已确认放弃草稿 -> 把编辑区恢复到"已载入"基准, 兑现 evoConfirmDiscard 的承诺;
 // 否则闸门会为这份**已被同意放弃**的输入反复弹确认 (返回当前版本 / 切资产 / 回滚都会再问一次)。
 function evoDropDraft() { if (EVO_CUR) $('evo-editor').value = EVO_CUR.loaded; }
@@ -1257,7 +1291,7 @@ async function showEvo(name) {
   if (row) row.classList.add('on');
   evoNote('读取中…');
   try {
-    const r = await fetch('/api/evolution/content?name=' + encodeURIComponent(name));
+    const r = await fetch(evoContentURL(name));
     if (!r.ok) throw new Error('HTTP ' + r.status);
     evoRender(await r.json());
     await evoHistLoad(name);   // 先渲染资产再加载历史; 历史加载失败不影响资产渲染
@@ -1309,13 +1343,14 @@ async function evoHistPreview(version) {
   const v = Number(version) || 0;
   const name = EVO_CUR.name;
   try {
-    const r = await fetch('/api/evolution/content?name=' + encodeURIComponent(name) + '&version=' + v);
+    const r = await fetch(evoContentURL(name, v));
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
+    if (d.reader_available) evoOpenReader(name, v);
     EVO_HIST_VER = v;
     $('evo-preview').textContent = d.content || '(空文件)';
     evoSyncChrome();
-    evoNote(`正在预览 v${v}（只读），可回滚到此版或返回当前版本。`);
+    evoNote(`正在预览 v${v}（只读），可回滚到此版或返回当前版本。` + (d.reader_available ? ' 本书按章节加载。' : d.preview_truncated ? ' ' + evoPreviewNotice(d) : ''));
   } catch (e) {
     evoNote('历史版本读取失败: ' + ((e && e.message) || e), true);   // 失败不改历史态
   }
@@ -1611,7 +1646,7 @@ async function evoRefreshList() {
   const q = EVO_SHOW_DELETED ? '?include_deleted=true' : '';   // 墓碑只在显式要求时列举
   try {
     // 401 在这里抛「未授权」, 而不是把 {"error":"unauthorized"} 当成"空清单"
-    const r = await getJSON('/api/evolutions' + q);
+    const r = await getJSON('/api/evolutions?include_content=false' + (EVO_SHOW_DELETED ? '&include_deleted=true' : ''));
     items = r.items || [];
     // 路径从服务器读 (看板由服务器提供, 该显示服务器的库位置, 不写死客户端路径)
     try { idx = await getJSON('/api/evolution/index' + q); } catch (e) { idx = {}; }
@@ -1655,6 +1690,7 @@ async function evoRefreshList() {
 }
 
 function evoReset() {
+  $('evo-reader').src = 'about:blank';
   EVO_CUR = null;
   EVO_MODE = 'view'; EVO_TOMB = false; EVO_SEL = '';   // 回到未选中态: 工具条交还给「＋ 新建」
   EVO_HIST_VER = 0;                                    // 未选中 = 没有历史可看
