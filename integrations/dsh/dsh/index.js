@@ -46,15 +46,17 @@ import { existsSync, appendFileSync, mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 
+// 环境变量兼容: 0.3 起统一为 LAVATAR_*, 但继续认旧的 LCLONE_* —— 升级插件不必改已有配置。
+const env = (...names) => names.map((n) => process.env[n]).find((v) => v !== undefined && v !== '')
 // 插件自身的状态目录 (日志等): 不依赖仓库根, 发布后装到哪都能写。
 // 优先 $LAVATAR_STATE_DIR, 其次 $LAVATAR_HOME/.lavatar, 最后 ~/.lavatar。
-const STATE_DIR = process.env.LAVATAR_STATE_DIR
-  || join(process.env.LAVATAR_HOME || homedir(), '.lavatar')
+const STATE_DIR = env('LAVATAR_STATE_DIR', 'LCLONE_STATE_DIR')
+  || join(env('LAVATAR_HOME', 'LCLONE_HOME') || homedir(), '.lavatar')
 const LOG_PATH = join(STATE_DIR, 'dsh-plugin.log')
 try { mkdirSync(STATE_DIR, { recursive: true }) } catch {}
 // 后端基址 + 文档链接 (可配置: LAVATAR_WEB_URL / LAVATAR_DOCS_URL, 默认本地 + GitHub)
-const WEB_URL = (process.env.LAVATAR_WEB_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '')
-const DOCS_URL = process.env.LAVATAR_DOCS_URL || 'https://github.com/ljzRober/l-avatar'
+const WEB_URL = (env('LAVATAR_WEB_URL', 'LCLONE_WEB_URL') || 'http://127.0.0.1:8000').replace(/\/+$/, '')
+const DOCS_URL = env('LAVATAR_DOCS_URL', 'LCLONE_DOCS_URL') || 'https://github.com/ljzRober/l-avatar'
 const WEB = new URL(WEB_URL)
 
 function log(msg) {
@@ -68,14 +70,22 @@ function log(msg) {
 // 本插件自己注入的会话消息 (skill 全文 + bootstrap 记忆) 的行首标记, 见 buildBootText。
 const INJECTION_HEADS = ['【lavatar-memory skill 全文】', '【记忆】', '⚠️ [lavatar-memory]']
 
+// 本变更 (dsh-session-format-v4-source-kind):
+//   - 注入消息的 source 用 v4 生产者自有 kind `plugin:lavatar-memory`。DSH Session 格式 v4 的行准入
+//     (`assertV4SourceRowAdmission`) 拒绝退役的包装形状 `{kind:'plugin', plugin:...}`
+//     (报 `format v4 message requires a producer-owned source kind`), 会让整条注入被丢弃、界面报错;
+//     未知 kind 会被原样保留, 且 v3→v4 迁移对未知插件名正是映射为 `plugin:<name>`, 故新旧格式都成立。
+//
 // 这条消息是插件自己塞进去的, 还是真人说的?
-// 注入消息同样以 user/message 事件出现 (agent.steer 带 source.kind='plugin'), 若被当作用户轮
+// 注入消息同样以 user/message 事件出现 (agent.steer 带 source.kind='plugin:lavatar-memory'), 若被当作用户轮
 // 累积, 闸门会命中「记住/记一下/remember」这些 skill 自带的触发词并走显式记忆旁路 —— 每个新
 // 会话首轮都白跑一次 LLM 提炼, 还会产出垃圾待确认 (事故 #761)。两道判据: 来源标记 + 行首标记。
 function isInjectedMessage(event) {
   const d = event.data || {}
   const src = d.source || (d.message && d.message.source)
-  if (event.type === 'user/message' && src && src.kind === 'plugin') return true
+  const kind = src && src.kind
+  // 两种 kind 都认: 旧格式会话里是退役的 'plugin', 迁移到 v4 后与新版插件一样是 'plugin:lavatar-memory'。
+  if (event.type === 'user/message' && kind && (kind === 'plugin' || kind === 'plugin:lavatar-memory')) return true
   const text = extractText(event).trim()
   return INJECTION_HEADS.some((h) => text.startsWith(h))
 }
@@ -317,7 +327,7 @@ async function injectSessionStart(ctx, sessionId, cwd) {
               id: randomUUID(),
               role: 'user',
               content: [{ type: 'text', text: tip + text }],
-              source: { kind: 'plugin', plugin: 'lavatar-memory' },
+              source: { kind: 'plugin:lavatar-memory' },
             })
             log(`bootstrap injected once for ${sessionId}: ${text.length} chars${ok ? '' : ' (+后端缺失引导)'}`)
           } catch (e) {
@@ -336,7 +346,7 @@ async function injectSessionStart(ctx, sessionId, cwd) {
 // onDone 用 done 标志去重: 超时与 error 都触发时只回调一次 (旧实现会重复记两行 fail)。
 function lavatarRequester(method, path, body, onDone, timeoutMs) {
   const mod = WEB.protocol === 'https:' ? httpsRequest : httpRequest
-  const apiKey = process.env.LAVATAR_API_KEY
+  const apiKey = env('LAVATAR_API_KEY', 'LCLONE_API_KEY')
   const headers = {}
   if (apiKey) headers['X-API-Key'] = apiKey
   let payload = null
@@ -401,7 +411,7 @@ function lavatarFetch(method, path, body, onDone, timeoutMs) {
 
 // skill 安装路径 (与 lavatar integrate 一致: ~/.agents/skills/lavatar-memory/SKILL.md)
 function skillPath() {
-  const home = process.env.LAVATAR_HOME || homedir()
+  const home = env('LAVATAR_HOME', 'LCLONE_HOME') || homedir()
   return join(home, '.agents', 'skills', 'lavatar-memory', 'SKILL.md')
 }
 
@@ -505,7 +515,7 @@ export function apply(ctx) {
                 setup: buildSetupGuide(ok, skill),
                 webUrl: WEB_URL, docsUrl: DOCS_URL,
                 boardUrl: WEB_URL,
-                apiKey: process.env.LAVATAR_API_KEY || '',
+                apiKey: env('LAVATAR_API_KEY', 'LCLONE_API_KEY') || '',
               }))
             })
           },

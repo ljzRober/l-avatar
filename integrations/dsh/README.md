@@ -46,6 +46,8 @@ dsh plugin --profile web add /path/to/l-avatar/integrations/dsh -w
 | `LAVATAR_HOME` | `~` | skill 查找家目录（`~/.agents/skills/lavatar-memory/SKILL.md`） |
 | `LAVATAR_STATE_DIR` | `~/.lavatar` | 插件日志等状态目录 |
 
+> 0.3 起变量前缀统一为 `LAVATAR_*`；旧的 `LCLONE_*` 仍会被读取（`LAVATAR_*` 优先），既有配置无需改动。
+
 > 后端模型配置用 lavatar 自身的 env（`OPENAI_API_KEY`/`BRAIN_BASE_URL` 等，见 `lavatar setup`），不经过插件。
 
 ---
