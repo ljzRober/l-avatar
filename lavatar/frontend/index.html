@@ -1,0 +1,1857 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>外置大脑 · 记忆</title>
+<style>
+
+:root {
+  --bg:#0b0f17; --surface:#111827; --card:#151d2e; --card2:#1a2337; --line:#243047;
+  --fg:#e7ebf4; --dim:#8b95a9; --acc:#e0b15c; --acc2:#5b8def;
+  --ok:#4ade80; --warn:#fbbf24; --bad:#f87171;
+  --serif:Georgia,"Songti SC","Noto Serif SC","SimSun",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+* { box-sizing:border-box; }
+html,body { height:100%; }
+body { margin:0; font-family:var(--sans); background:var(--bg); color:var(--fg);
+       background-image:
+         radial-gradient(1100px 480px at 18% -8%, rgba(224,177,92,.06), transparent),
+         radial-gradient(900px 420px at 92% 0%, rgba(91,141,239,.07), transparent); }
+.app { display:flex; flex-direction:column; height:100vh; }
+header { display:flex; align-items:center; gap:14px; padding:14px 24px;
+         border-bottom:1px solid var(--line); flex:0 0 auto; background:rgba(11,15,23,.72); }
+.brand { font-family:var(--serif); font-size:20px; font-weight:600; letter-spacing:.06em; }
+.brand em { font-style:normal; color:var(--acc); }
+.tag { font-size:11px; color:var(--dim); font-family:var(--mono); }
+.sp { flex:1; }
+button { font-family:inherit; }
+.act { background:var(--acc); color:#241d08; border:0; border-radius:9px; padding:8px 16px;
+       cursor:pointer; font-size:13px; font-weight:600; }
+.act:hover { filter:brightness(1.08); }
+.ghost { background:transparent; color:var(--dim); border:1px solid var(--line); border-radius:8px;
+         padding:6px 12px; cursor:pointer; font-size:12px; }
+.ghost:hover { color:var(--fg); border-color:var(--acc); }
+.ghost.hot { color:var(--warn); border-color:var(--warn); background:rgba(251,191,36,.08); }
+a.navbtn { text-decoration:none; color:var(--dim); border:1px solid var(--line); border-radius:8px;
+           padding:6px 12px; font-size:12px; }
+a.navbtn:hover { color:var(--fg); border-color:var(--acc); }
+
+/* ---- 鉴权: 401 = 未授权, 不是"没有数据" ---- */
+/* 只在服务端真的回过 401 时点亮 (由 fetch 包装器置位), 不做"localStorage 空就提示"的猜测 */
+#api-key.need { border-color:var(--warn)!important; box-shadow:0 0 0 2px rgba(251,191,36,.14); }
+#auth-note { font-family:var(--mono); font-size:11px; color:var(--warn); }
+
+/* ---- 记忆工作台 ---- */
+.shell { display:flex; flex:1 1 auto; min-height:0; }
+.sidebar { width:252px; flex:0 0 auto; border-right:1px solid var(--line); padding:14px 10px 26px;
+           overflow-y:auto; background:var(--surface); }
+.eyebrow { font-family:var(--mono); font-size:10px; color:var(--dim); letter-spacing:.16em;
+           text-transform:uppercase; margin:16px 8px 6px; }
+.eyebrow:first-child { margin-top:2px; }
+.layer { display:flex; align-items:center; gap:10px; width:100%; text-align:left; border:1px solid transparent;
+         background:transparent; color:var(--dim); border-radius:9px; padding:8px 10px; cursor:pointer;
+         font-size:13px; }
+.layer:hover { background:var(--card); color:var(--fg); }
+.layer.on { background:var(--card2); color:var(--fg); border-color:var(--line); }
+.layer.drop { border-color:var(--acc); background:var(--card); box-shadow:inset 0 0 0 1px var(--acc); }
+.rail { width:4px; height:16px; border-radius:2px; flex:0 0 auto; }
+.rail.global { background:var(--acc); }
+.rail.project { background:var(--acc2); }
+.layer .nm { flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.layer.sub { padding-left:24px; font-size:12px; }
+.layer.sub .nm { font-weight:normal; }
+.layer .cnt { font-family:var(--mono); font-size:11px; color:var(--dim); }
+.layer .cnt b { color:var(--fg); }
+/* 节点行右侧组 (垃圾桶 + 数量): 靠右排版 */
+.layer .right { margin-left:auto; display:inline-flex; align-items:center; gap:6px; flex:0 0 auto; }
+/* ---- 回收站弹窗: 两段列 + 行 (签名元素就是这个"两段 + 一行一物"的信息结构) ---- */
+.rec-sec { margin-bottom:14px; }
+.rec-hd { font-family:var(--mono); font-size:11px; color:var(--dim); letter-spacing:.08em;
+          border-bottom:1px solid var(--line); padding-bottom:6px; margin-bottom:4px; }
+.rec-row { display:flex; align-items:center; gap:10px; padding:7px 8px; border-radius:8px;
+           border:1px solid transparent; }
+.rec-row:hover { background:var(--card); border-color:var(--line); }
+.rec-row .rec-cell { font-size:12px; color:var(--fg); }
+/* 已删除的物: 名字划掉 + 元信息转警示色 (沿用 .evo-row.tomb 的同一套语汇) */
+.rec-row .rec-cell.name { flex:1 1 auto; overflow:hidden; text-overflow:ellipsis;
+                          white-space:nowrap; color:var(--dim); text-decoration:line-through; }
+.rec-row .rec-cell.meta { font-family:var(--mono); font-size:11px; color:var(--warn); }
+.rec-acts { margin-left:auto; display:inline-flex; gap:6px; flex:0 0 auto; }
+.rec-acts .ghost { padding:3px 9px; font-size:11px; }
+/* 删除/添加 图标按钮 (垃圾桶/加号) */
+.icon-btn { background:transparent; border:none; color:var(--dim); cursor:pointer; width:20px; height:20px;
+            display:inline-flex; align-items:center; justify-content:center; padding:0; border-radius:5px;
+            font-family:inherit; transition:color .12s, background .12s; }
+.icon-btn:hover { color:var(--bad); background:rgba(248,113,113,.12); }
+.icon-btn:focus-visible { outline:2px solid var(--bad); outline-offset:1px; }
+/* 节点行内图标 (垃圾桶): 嵌在名字与计数之间 */
+.icon-inline { color:var(--dim); cursor:pointer; width:18px; height:18px; margin:0 2px;
+               display:inline-flex; align-items:center; justify-content:center; border-radius:4px;
+               opacity:.45; transition:opacity .12s, color .12s, background .12s; }
+.icon-inline:hover { opacity:1; color:var(--bad); background:rgba(248,113,113,.12); }
+.icon-inline:focus-visible { outline:2px solid var(--bad); outline-offset:1px; }
+#reg-form { display:none; padding:8px; }
+#reg-form.on { display:block; }
+#reg-form input { width:100%; background:#0d1424; color:var(--fg); border:1px solid var(--line);
+                  border-radius:8px; padding:7px 9px; font-size:12px; margin-bottom:6px; font-family:inherit; }
+.main { flex:1 1 auto; min-width:0; overflow-y:auto; padding:18px 24px 56px; }
+.sec-head { display:flex; align-items:baseline; gap:10px; margin-bottom:16px; }
+.sec-head h2 { margin:0; font-family:var(--serif); font-size:18px; font-weight:600; }
+.sec-head .sub { color:var(--dim); font-size:12px; font-family:var(--mono); }
+.cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:14px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:13px 14px;
+        display:flex; flex-direction:column; gap:8px; cursor:grab;
+        min-width:0; overflow:hidden;
+        transition:border-color .15s, transform .15s; }
+.card:hover { border-color:#2e3b55; transform:translateY(-1px); }
+.card.dragging { opacity:.45; }
+.badge { display:inline-block; font-size:10px; border-radius:6px; padding:2px 7px; font-family:var(--mono); }
+.b-decision { background:#1f3a6b; color:#8fb3ff; }
+.b-note { background:#26303f; color:#a9bdd6; }
+.b-global { background:#4a3a14; color:var(--acc); }
+.b-project { background:#1d2b4a; color:#7fb0ff; }
+.card .body { font-size:13px; line-height:1.6; color:var(--fg); min-width:0;
+              word-break:break-word; overflow-wrap:anywhere;
+              display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
+.lk { color:var(--acc); font-family:var(--mono); font-size:11px; }
+.card .meta { font-family:var(--mono); font-size:10px; color:var(--dim); }
+.card .ops { display:flex; gap:6px; align-items:center; margin-top:auto; }
+.empty { color:var(--dim); font-size:13px; padding:34px 12px; text-align:center;
+         border:1px dashed var(--line); border-radius:12px; }
+
+/* ---- 添加记忆弹窗 ---- */
+.modal-bg { display:none; position:fixed; inset:0; background:rgba(4,6,10,.62); backdrop-filter:blur(3px);
+            z-index:40; align-items:center; justify-content:center; }
+.modal-bg.on { display:flex; }
+.modal-bg.on-top { z-index:60; }   /* 从引用条点进的记忆弹窗: 浮在进化面板之上 */
+.modal { width:min(520px,92vw); background:var(--surface); border:1px solid var(--line);
+         border-radius:14px; padding:20px; box-shadow:0 20px 60px rgba(0,0,0,.5);
+         max-height:88vh; overflow-y:auto; }
+.modal h3 { margin:0 0 14px; font-family:var(--serif); font-size:16px; font-weight:600; }
+.modal input, .modal textarea, .modal select { width:100%; background:#0d1424; color:var(--fg);
+         border:1px solid var(--line); border-radius:8px; padding:9px 11px; font-size:13px;
+         margin-bottom:10px; font-family:inherit; }
+.modal textarea { min-height:150px; resize:vertical; }
+.row { display:flex; gap:8px; align-items:center; }
+
+/* ---- 进化文件目录 (file-explorer) ---- */
+/* 面板做成"占满窗口的应用外壳": 弹窗定高 + flex 列, 让内部各区自己滚,
+   这样无论 DSH iframe 多窄/多矮, 都不会把标题栏或正文挤出可视区。
+   选择器必须带 .modal 前缀提权: `.modal-lg{width:min(860px,95vw)}` 在本表里靠后,
+   同为基础分(单类)时会因"后出现"覆盖 `.evo-exp`, 面板会被卡死在 860px 宽(与窗口无关)。 */
+.modal.evo-exp { width:98%; height:98vh; max-height:98vh;
+                 display:flex; flex-direction:column; }
+.evo-hd { display:flex; align-items:center; gap:10px; margin-bottom:10px; flex:0 0 auto; }
+.evo-path { font-family:var(--mono); font-size:12px; color:var(--dim); }
+.evo-body { display:grid; grid-template-columns:minmax(300px,34%) 1fr; gap:14px;
+            flex:1 1 auto; min-height:0; }
+.evo-list { overflow:auto; border:1px solid var(--line); border-radius:12px; padding:8px; min-height:0; }
+.evo-group { font-family:var(--mono); font-size:11px; color:var(--dim); padding:8px 8px 3px;
+             letter-spacing:.06em; }
+.evo-row { display:flex; align-items:center; gap:9px; padding:7px 8px; border-radius:8px;
+           cursor:pointer; font-family:var(--mono); font-size:12px; color:var(--fg); }
+.evo-row:hover { background:var(--card2); }
+.evo-row.on { background:var(--card2); outline:1px solid var(--line); }
+.evo-ic { width:20px; height:20px; border-radius:5px; display:inline-flex; align-items:center;
+          justify-content:center; font-size:10px; font-weight:700; color:#0a0f1c; flex:none; }
+.et-sh{background:#34d399} .et-py{background:#c084fc} .et-md{background:#60a5fa}
+.et-yml{background:#fbbf24} .et-db{background:#fb923c} .et-txt{background:#9ca3af} .et-dir{background:#94a3b8;color:#0f172a}
+/* 名字优先: 元信息(版本·大小·时间)最多占 45% 且可截断, 否则它会挤掉文件名 */
+.evo-name { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.evo-meta { color:var(--dim); font-size:11px; flex:0 1 auto; min-width:0; max-width:45%;
+            overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.evo-preview { border:1px solid var(--line); border-radius:12px; padding:12px; overflow:auto;
+               font-family:var(--mono); font-size:12px; line-height:1.6; color:var(--fg);
+               white-space:pre-wrap; word-break:break-word; flex:1 1 auto; min-height:0; }
+.evo-empty { color:var(--dim); font-size:13px; padding:26px 12px; text-align:center;
+             border:1px dashed var(--line); border-radius:12px; }
+
+/* 编辑器: 右侧内容区 (可编辑资产是 textarea, 其余退回只读预览) */
+.evo-pane { display:flex; flex-direction:column; gap:10px; min-width:0; min-height:0; }
+.evo-phd { display:flex; align-items:center; gap:8px; min-width:0; }
+.evo-pname { font-family:var(--mono); font-size:12px; color:var(--fg);
+             overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* 签名元素: 版本牌 —— 这套存储的核心是"第几版", 唯一视觉重音给它 */
+.evo-ver { font-family:var(--mono); font-size:11px; color:var(--acc); flex:none;
+           border:1px solid rgba(224,177,92,.45); border-radius:999px; padding:1px 9px;
+           background:rgba(224,177,92,.08); letter-spacing:.05em; }
+.evo-reason { font-family:var(--mono); font-size:10px; flex:none; border-radius:6px;
+              padding:2px 8px; background:#3a2a12; color:var(--warn); }
+/* 编辑器吃掉右侧剩余高度 (flex), resize 手柄随之取消 —— 它已随视口自适应 */
+.evo-editor { width:100%; flex:1 1 auto; min-height:14vh; resize:none;
+              background:#0d1424; color:var(--fg); border:1px solid var(--line);
+              border-radius:12px; padding:12px; font-family:var(--mono); font-size:12px;
+              line-height:1.6; }
+.evo-editor:focus-visible { outline:2px solid var(--acc); outline-offset:1px; }
+.evo-note { font-size:12px; color:var(--dim); min-height:17px; line-height:1.5; }
+.evo-note.err { color:var(--warn); }
+/* 反向引用条 (签名元素): 用既有 token 上色, 方向箭头 + 可点芯片一眼看出"被谁指向" */
+.evo-refs { margin:8px 0; font-size:12px; color:var(--dim); display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.evo-refs-sum { font-family:var(--mono); }
+.evo-refs-empty { font-family:var(--mono); color:var(--dim); }
+.evo-ref { font-size:12px; font-family:var(--mono); color:var(--acc); background:var(--card2);
+           border:1px solid var(--line); border-radius:6px; padding:2px 8px; cursor:pointer; }
+.evo-ref:hover { border-color:var(--acc); }
+.evo-ref:focus-visible { outline:2px solid var(--acc2); outline-offset:1px; }
+/* 工具条: 新建/重命名的名字输入框 (同面板其余输入框的深色风格) */
+.evo-nameinput { background:#0d1424; color:var(--fg); border:1px solid var(--line);
+                 border-radius:8px; padding:4px 8px; font-family:var(--mono); font-size:12px;
+                 max-width:220px; }
+.evo-nameinput:focus-visible { outline:2px solid var(--acc); outline-offset:1px; }
+/* 墓碑(已删除)行: 名字划掉 + 元信息转警示色, 与活跃资产一眼可分 */
+.evo-row.tomb .evo-name { color:var(--dim); text-decoration:line-through; }
+.evo-row.tomb .evo-meta { color:var(--warn); }
+/* 版本历史: 当前资产的历史版本列表 (新→旧), 每行可只读预览或回滚 */
+.evo-hist { border-top:1px solid var(--line); padding-top:10px; flex:0 0 auto; }
+.evo-hhd { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+.evo-htitle { font-family:var(--mono); font-size:11px; color:var(--dim); letter-spacing:.08em; }
+.evo-hlist { max-height:16vh; overflow:auto; }
+.evo-hrow { display:flex; align-items:center; gap:8px; padding:5px 6px; border-radius:7px;
+            font-family:var(--mono); font-size:11px; color:var(--fg); }
+.evo-hrow:hover { background:var(--card2); }
+.evo-hver { color:var(--acc); flex:none; min-width:34px; }
+.evo-hmsg { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dim); }
+.evo-hbtn { background:transparent; border:1px solid var(--line); border-radius:6px; color:var(--dim);
+            font-family:inherit; font-size:10px; padding:2px 7px; cursor:pointer; }
+.evo-hbtn:hover { color:var(--fg); border-color:var(--acc); }
+/* 历史态版本牌: 与「当前版本」一眼可分 (仍是唯一的那个强调元素) */
+.evo-ver.hist { color:var(--warn); border-color:rgba(251,191,36,.45); background:rgba(251,191,36,.08); }
+
+/* ---- 问答页 ---- */
+.ask-wrap { max-width:760px; margin:0 auto; padding:18px 20px 64px; }
+.ask-card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; }
+.ask-card h3 { font-family:var(--serif); font-size:14px; margin:0 0 8px; font-weight:600; }
+#chat { height:44vh; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding:8px 2px; }
+.msg { max-width:84%; padding:9px 13px; border-radius:12px; white-space:pre-wrap;
+       font-size:14px; line-height:1.6; }
+.msg.user { align-self:flex-end; background:var(--acc); color:#241d08; }
+.msg.assistant { align-self:flex-start; background:var(--card2); border:1px solid var(--line); }
+.ask-card textarea { width:100%; background:#0d1424; color:var(--fg); border:1px solid var(--line);
+        border-radius:8px; padding:9px 11px; font-size:13px; font-family:inherit; resize:vertical; min-height:56px; }
+.ask-card select { background:#0d1424; color:var(--fg); border:1px solid var(--line); border-radius:8px;
+        padding:7px 9px; font-size:13px; margin-bottom:8px; }
+.muted { color:var(--dim); font-size:12px; }
+pre.out { white-space:pre-wrap; background:#0d1424; border:1px solid var(--line); border-radius:8px;
+          padding:10px 12px; font-size:12px; font-family:var(--mono); overflow-x:auto; }
+
+/* ---- 架构图 ---- */
+.toolbar { display:flex; align-items:center; gap:8px; margin-bottom:12px; }
+.toolbar .sum { font-family:var(--mono); font-size:11px; color:var(--dim); }
+.zoomb { width:30px; height:28px; padding:0; }
+#graph { height: calc(100vh - 210px); min-height:520px; overflow:auto;
+         border:1px solid var(--line); border-radius:14px; position:relative;
+         background:#f6f8fb; }
+#graph svg { display:block; transform-origin:0 0; }
+/* 分层块状架构图 (浅色画布, 还原参考图) */
+.bandbox { fill:#ffffff; stroke:#e4e9f1; }
+.bandhead { fill:#eef2f8; stroke:#e4e9f1; }
+.band.bg-g .bh { fill:#2f7d4f; } .band.bg-g .bandhead { fill:#e8f5ee; }
+.band.bg-p .bh { fill:#2b6cb0; } .band.bg-p .bandhead { fill:#e8f1fb; }
+.band.bg-m .bh { fill:#7a4fb0; } .band.bg-m .bandhead { fill:#f1eafa; }
+.band.bg-d .bh { fill:#2b6cb0; } .band.bg-d .bandhead { fill:#e8f1fb; }
+.band.bg-n .bh { fill:#67707f; } .band.bg-n .bandhead { fill:#f0f2f5; }
+.bh { fill:#2a3342; font-size:14px; font-weight:bold; font-family:Georgia,"Songti SC",serif; }
+.bs { fill:#8b95a9; font-size:11px; }
+.hd-g{fill:#e8f5ee;} .hd-p{fill:#e8f1fb;} .hd-m{fill:#f1eafa;} .hd-d{fill:#e8f1fb;} .hd-n{fill:#f0f2f5;}
+.box { cursor:pointer; }
+.box rect { fill:#fff; stroke:#cfd8e4; stroke-width:1; transition:stroke .15s; }
+.box:hover rect { stroke:#5b8def; stroke-width:2; }
+.bt { fill:#1f2733; font-size:12px; }
+/* 项目卡片独立色 (区别于记忆方块) */
+.projcard rect { fill:#eef6ff; stroke:#7fb0ff; stroke-width:1; }
+.projcard:hover rect { stroke:#3c82f6; stroke-width:2; }
+.projcard .bt { fill:#2b6cb0; font-weight:bold; }
+.projcard .bm { fill:#5b8def; }
+/* 列头模块/等级着色 */
+.colhead { stroke:#dfe6ef; stroke-width:1; }
+.bm { fill:#8b95a9; font-size:10px; font-family:ui-monospace,Menlo,monospace; }
+.box .inner { fill:#f4f7fb; stroke:#e4e9f1; }
+.rail-global { fill:#e0b15c; }
+.rail-project { fill:#5b8def; }
+.flow { stroke:#9aa5b5; stroke-width:2; }
+.cap { fill:#5a6474; font-size:14px; font-family:Georgia,"Songti SC",serif; font-weight:bold; }
+
+/* ---- 大弹窗 (记忆详情/编辑) ---- */
+.modal-lg { width:min(860px,95vw); }
+.modal-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
+.modal-head h3 { margin:0; }
+.modal-x { background:transparent; border:1px solid var(--line); border-radius:8px; color:var(--dim);
+           width:32px; height:32px; cursor:pointer; font-size:15px; line-height:1; }
+.modal-x:hover { color:var(--fg); border-color:var(--acc); }
+.modal-lg .meta { font-family:var(--mono); font-size:11px; color:var(--dim); margin-bottom:10px; }
+.modal-lg .links { font-size:12px; color:var(--dim); margin:10px 0; }
+.modal-lg .links a { color:var(--acc); cursor:pointer; margin-right:10px; }
+/* 洞察正文的 [[evo:名字]] 与记忆链接 [[m:N]] 芯片: 行内 onclick 会被引号逃逸(实体先解码再交给 JS),
+   改用按钮 + data-evo/data-mem + 事件委托; 按钮天然进 Tab 序(键盘可达), 这里让它长得和相邻链接一致
+   (全部沿用既有 token) */
+.modal-lg .links .m-evo, .modal-lg .links .m-mem { color:var(--acc); background:none; border:0; padding:0;
+                          margin-right:10px; font:inherit; cursor:pointer; }
+.modal-lg .links .m-evo:focus-visible, .modal-lg .links .m-mem:focus-visible {
+                          outline:2px solid var(--acc2); outline-offset:1px; }
+.modal-lg .row { margin-top:8px; }
+
+@media (max-width:760px) {
+  .shell { flex-direction:column; }
+  .sidebar { width:100%; border-right:0; border-bottom:1px solid var(--line);
+             display:flex; flex-wrap:wrap; gap:6px; padding:10px; }
+  .eyebrow { display:none; }
+  #tree { display:contents; }
+  .layer { width:auto; }
+  .main { padding:14px; }
+  .evo-body { grid-template-columns:1fr; grid-auto-rows:min-content; overflow:auto; }
+  .evo-list { min-height:24vh; }   /* 单列堆叠时给清单一个可用高度, 由 .evo-body 整体滚动 */
+  .evo-editor, .evo-preview { min-height:30vh; }
+  .evo-phd { flex-wrap:wrap; }   /* 工具条按钮变多, 窄屏换行而不是溢出 */
+  .evo-hhd { flex-wrap:wrap; }   /* 历史区标题 + 返回按钮同理 */
+  .evo-hlist { max-height:16vh; }  /* 窄屏纵向空间紧张: 历史列表让位给编辑器/预览 */
+}
+@media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
+
+</style>
+<script>
+(() => {
+  const BASE = (window.LAVATAR_API_BASE || "").replace(/\/+$/, "");
+  if (!BASE) return;
+  const orig = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    if (typeof input === "string" && input.charAt(0) === "/" && !input.startsWith(BASE + "/")) {
+      input = BASE + input;
+    }
+    return orig(input, init);
+  };
+})();
+</script></head>
+<body>
+
+<header>
+  <span class="brand">外置<em>大脑</em></span>
+  <span class="tag" id="backend"></span>
+  <input id="api-key" type="password" placeholder="API Key" autocomplete="off"
+         title="后台启用鉴权时，粘贴 LAVATAR_API_KEY 后回车（记住后所有请求自动带 X-API-Key）"
+         onchange="saveKey()"
+         onkeydown="if(event.key==='Enter'){event.preventDefault();saveKey();}"
+         style="background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px;font-family:var(--mono);width:150px">
+  <!-- 401 才会写这里 (响应驱动), 平时空白; 与输入框高亮一起构成"未授权"的唯一提示位 -->
+  <span id="auth-note" aria-live="polite"></span>
+  <span class="sp"></span>
+  <button class="ghost" id="btn-pending" onclick="openPending()" title="查看并处理待确认洞察">待确认 <b id="pending-n">0</b></button>
+  <a class="navbtn" href="/ask">问答 →</a>
+</header>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="eyebrow">层级</div>
+    <div id="tree"></div>
+    <div class="eyebrow">整理</div>
+    <button class="layer" id="reg-toggle" onclick="toggleReg()">
+      <span class="rail" style="background:transparent"></span><span class="nm">＋ 添加项目</span>
+    </button>
+    <div id="reg-form">
+      <input id="pj-name" placeholder="项目名">
+      <input id="pj-path" placeholder="仓库路径（可选）">
+      <input id="pj-charter" placeholder="charter 一句话（可选）">
+      <button class="act" style="width:100%" onclick="addProject()">注册</button>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="toolbar">
+      <button class="ghost zoomb" onclick="zoom(1.25)" title="放大">＋</button>
+      <button class="ghost zoomb" onclick="zoom(0.8)" title="缩小">－</button>
+      <button class="ghost zoomb" onclick="zoomFit()" title="适应">⛶</button>
+      <span class="sum" id="graph-sum"></span>
+      <span style="flex:1"></span>
+      <button class="ghost" onclick="loadAll()" title="重新拉取并刷新记忆/项目/链接">刷新</button>
+      <button class="ghost" onclick="organize()" title="把语义相近的记忆合并成一条（不跨项目/等级/模块）">整理</button>
+      <button class="ghost" onclick="openEvoExplorer()" title="查看进化文件（目录）">进化</button>
+      <button class="ghost" id="btn-recycle" onclick="openRecycleBin()"
+              title="回收站：已删除的进化资产与项目（可恢复或彻底删除）">回收站 <b id="recycle-n" style="display:none">0</b></button>
+      <button class="act" onclick="openAdd()">＋ 添加记忆</button>
+    </div>
+    <div id="graph"></div>
+  </main>
+</div>
+
+<div class="modal-bg" id="modal">
+  <div class="modal modal-lg">
+    <div class="modal-head">
+      <h3 id="m-title">记忆详情</h3>
+      <button class="modal-x" onclick="closeModal()" title="关闭">✕</button>
+    </div>
+    <div class="meta" id="m-meta"></div>
+    <textarea id="m-content" placeholder="记忆内容…"></textarea>
+    <div class="row">
+      <select id="m-level" style="width:150px">
+        <option value="insight">洞察</option>
+      </select>
+      <select id="m-owner" style="flex:1"><option value="">全局层</option></select>
+      <span class="muted" id="m-owner-hint"></span>
+    </div>
+    <div class="links" id="m-links"></div>
+    <div class="row" style="justify-content:flex-end">
+      <button class="ghost" id="btn-del" onclick="delMem()">删除</button>
+      <button class="ghost" id="btn-move" onclick="applyMove()">移动到所选</button>
+      <button class="act" id="btn-save" onclick="saveEdit()">保存修改</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="pending-modal">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>待确认洞察</h3>
+      <button class="modal-x" onclick="closePending()" title="关闭">✕</button>
+    </div>
+    <div id="pending-list"></div>
+  </div>
+</div>
+
+<div class="modal-bg" id="recycle-modal">
+  <div class="modal modal-lg">
+    <div class="modal-head">
+      <h3>回收站</h3>
+      <button class="modal-x" onclick="closeRecycleBin()" title="关闭">✕</button>
+    </div>
+    <div class="meta" id="recycle-note"></div>
+    <div id="recycle-body"></div>
+  </div>
+</div>
+
+<div class="modal-bg" id="evo-exp">
+  <div class="modal evo-exp">
+    <div class="modal-head">
+      <h3>进化资产</h3>
+      <span class="evo-path" id="evo-path">服务器版本库</span>
+      <span style="flex:1"></span>
+      <button class="ghost" id="evo-showdel" onclick="evoToggleDeleted()" title="显示/隐藏已删除（墓碑）资产">显示已删除</button>
+      <button class="modal-x" onclick="closeEvoExp()" title="关闭">✕</button>
+    </div>
+    <div class="evo-body">
+      <div class="evo-list" id="evo-list"></div>
+      <div class="evo-pane" id="evo-pane">
+        <div class="evo-phd">
+          <span class="evo-pname" id="evo-pname">服务器版本库</span>
+          <span class="evo-ver" id="evo-ver" style="display:none"></span>
+          <span class="evo-reason" id="evo-reason" style="display:none"></span>
+          <input class="evo-nameinput" id="evo-nameinput" style="display:none" spellcheck="false"
+                 placeholder="资产名字，如 note.md">
+          <span style="flex:1"></span>
+          <button class="ghost" id="evo-new" onclick="evoNewStart()" title="新建资产">＋ 新建</button>
+          <button class="ghost" id="evo-rename" style="display:none" onclick="evoRenameStart()" title="改名: 新名字发布一版, 旧名转墓碑">重命名</button>
+          <button class="ghost" id="evo-cancel" style="display:none" onclick="evoModeCancel()">取消</button>
+          <button class="ghost" id="evo-del" style="display:none" onclick="evoDeleteSelected()">删除</button>
+          <button class="ghost" id="evo-rename-go" style="display:none" onclick="evoRenameGo()">确认重命名</button>
+          <button class="act" id="evo-save" style="display:none" onclick="evoSave()">保存新版本</button>
+        </div>
+        <textarea class="evo-editor" id="evo-editor" spellcheck="false" style="display:none"
+                  placeholder="点击左侧条目查看或编辑内容"></textarea>
+        <div class="evo-preview" id="evo-preview">点击左侧条目查看内容<br><span style="color:var(--dim)">服务器版本库为权威；可编辑资产可就地改并保存为新版本，历史版本不会被改写。</span></div>
+        <div class="evo-hist" id="evo-hist">
+          <div class="evo-hhd">
+            <span class="evo-htitle">版本历史</span>
+            <!-- 显隐由 evoSyncChrome 统一决定; 处理器在 JS 里注册而不是行内 onclick, 因为:
+                 ① 测试桩 (node, 最小 DOM) 不解析 HTML, 行内 onclick 对桩完全不可见, 该入口就没法被直测;
+                 ② 若两处都留, 真实浏览器里一次点击会同时触发行内 onclick 与监听器 -> 双发请求 -->
+            <button class="ghost" id="evo-back" style="display:none">← 返回当前版本</button>
+          </div>
+          <div class="evo-hlist" id="evo-hist-list"></div>
+        </div>
+        <div class="evo-refs" id="evo-refs"></div>
+        <div class="evo-note" id="evo-note"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+// —— 鉴权: 401 是"未授权", 不是"没有数据" ——
+// 服务端对 /api/* 与 /mcp 用同一道闸门 (auth.py: env LAVATAR_API_KEY 或库中受管 token)。
+// 这里只承担一件事: 把 401 显式翻译出来 —— 让每个面板都不再把未授权谎报成空清单。
+// 状态只由**服务端响应**驱动 (不再靠"localStorage 里有没有 key"去猜)。
+let AUTH_REQUIRED = false;   // 本页生命周期内回过 401; 注入/重输 key 后页面重载会自然清零
+
+function markAuthRequired() {
+  if (AUTH_REQUIRED) return;
+  AUTH_REQUIRED = true;
+  const el = document.getElementById('api-key');
+  if (el) { el.classList.add('need'); el.placeholder = '未授权 · 粘贴 API Key'; }
+  const note = document.getElementById('auth-note');
+  if (note) note.textContent = '未授权：需要 API Key';
+  showKeyHint(true);
+  evoRenderAuthNeeded();   // 面板(即使尚未打开)的文案必须是实话, 不能留"0 个资产"
+}
+function clearAuthRequired() {
+  if (!AUTH_REQUIRED) return;
+  AUTH_REQUIRED = false;
+  const el = document.getElementById('api-key');
+  if (el) { el.classList.remove('need'); el.placeholder = 'API Key'; }
+  const note = document.getElementById('auth-note');
+  if (note) note.textContent = '';
+}
+// 读接口统一入口: 401 抛「未授权」, 绝不把 401 的响应体当空数据渲染
+async function getJSON(url) {
+  const res = await fetch(url);
+  if (res.status === 401) { markAuthRequired(); throw new Error('未授权（需要 API Key）'); }
+  return res.json();
+}
+// 写接口同理: 401 必须抛错, 否则调用方会报出"已保存/已删除"这种假成功
+async function postJSON(url, body) {
+  const hasBody = body !== undefined;
+  const res = await fetch(url, { method: 'POST',
+    headers: hasBody ? { 'Content-Type': 'application/json' } : undefined,
+    body: hasBody ? JSON.stringify(body) : undefined });
+  if (res.status === 401) { markAuthRequired(); throw new Error('未授权（需要 API Key）'); }
+  return res.json();
+}
+// 有 key 就给所有 /api 请求带上; 同时把 401 记成"未授权"(响应仍原样返回给调用方)
+(function () {
+  const KEY = (localStorage.getItem('lavatar_api_key') || '').trim();
+  const __f = window.fetch;
+  window.fetch = async function (input, init) {
+    init = Object.assign({}, init || {});
+    if (KEY) init.headers = Object.assign({}, init.headers, { 'X-API-Key': KEY });
+    const res = await __f.call(this, input, init);
+    if (res && res.status === 401) markAuthRequired();
+    return res;
+  };
+})();
+function saveKey() {
+  const el = document.getElementById('api-key');
+  localStorage.setItem('lavatar_api_key', (el && el.value ? el.value : '').trim());
+  location.reload();
+}
+function initKey() {
+  const el = document.getElementById('api-key');
+  if (el) el.value = localStorage.getItem('lavatar_api_key') || '';
+}
+initKey();
+// —— DSH 插件可经 postMessage 注入 LAVATAR_API_KEY (跨域安全通道), 免人工输入 ——
+window.addEventListener('message', (e) => {
+  if (e && e.data && e.data.type === 'lavatar-api-key' &&
+      typeof e.data.key === 'string' && e.data.key.length < 256) {
+    const k = e.data.key.trim();
+    if (k && k !== localStorage.getItem('lavatar_api_key')) {
+      localStorage.setItem('lavatar_api_key', k);
+      location.reload();
+    }
+  }
+});
+
+let PROJS = [], MEMS = [], LINKS = [], EVOS = [];
+let PROJS_REMOVED = [];   // 回收站: 已移除项目 (GET /api/projects/removed)
+const EXPANDED = new Set();
+const LEVEL_PAGE = {};   // lv -> 当前页码 (0-based), 记忆列表分页
+const ROWS_PER_PAGE = 8; // 每页行数, 页容量 = perRow * ROWS_PER_PAGE (保证网格排满)
+let CUR_MID = null;
+// 新建记忆的三段骨架 —— 标签文案必须与后端同形: 形状校验按这几个标题串匹配
+// (lavatar/llm.py 的 CARD_SECTIONS/CARD_SUPPORTING), 去重键也取「要点」开头那 80 字
+// (lavatar/memory.py 的 _norm_for_dup)。改这里必须同步后端, 否则卡片过不了准入或去重失效。
+const CARD_TEMPLATE = '要点：\n背景/为什么：\n影响/以后注意：';
+const CARD_LABELS = ['要点', '背景', '影响'];
+const API = {
+  projects: async () => (await getJSON('/api/projects')).items,
+  memories: async qs => getJSON('/api/memories' + qs),
+  links: async () => getJSON('/api/links'),
+  remember: async body => postJSON('/api/remember', body),
+  promote: async id => postJSON('/api/memories/' + id + '/promote'),
+  demote: async (id, project_id) => postJSON('/api/memories/' + id + '/demote', { project_id }),
+  review: async body => postJSON('/api/review', body),
+  addProject: async body => postJSON('/api/projects', body),
+  sync: async id => postJSON('/api/projects/' + id + '/sync'),
+  // 项目删除/恢复/彻底删除一律走 postChecked (见其注释): 它们都是"报错必须说出口"的破坏性动作
+  removedProjects: async () => (await getJSON('/api/projects/removed')).items,
+  evoTombstones: async () => (await getJSON('/api/evolution/index?include_deleted=true')).items,
+};
+function esc(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+                          .replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+function makeEl(tag, cls, text){ const d = document.createElement(tag); d.className = cls || ''; d.textContent = text || ''; return d; }
+function short(t){ return (t||'').replace(/\s+/g, ' ').slice(0, 18); }
+window.addEventListener('unhandledrejection', e => {
+  alert('错误: ' + ((e.reason && e.reason.message) || e.reason));
+});
+const LN = { insight:'洞察', evolution:'进化' };
+
+// auth=true 只在服务端真回过 401 时说"鉴权"; 其余失败如实说"加载失败", 不冒充鉴权提示
+function showKeyHint(auth) {
+  const g = document.getElementById('graph');
+  if (!g) return;
+  g.innerHTML = auth
+    ? '<div style="text-align:center;margin:90px 24px;color:var(--dim);line-height:1.9">' +
+      '后端返回 <b>401 未授权</b>（后台已启用 LAVATAR_API_KEY 鉴权，或当前 Key 已失效）。<br>' +
+      '请在顶部 <b>API Key</b> 框粘贴 <code>LAVATAR_API_KEY</code> 后回车，' +
+      '页面会自动刷新并加载记忆工作台。' +
+      '</div>'
+    : '<div style="text-align:center;margin:90px 24px;color:var(--dim);line-height:1.9">' +
+      '记忆数据加载失败。<br>' +
+      '请确认后端服务在运行，然后点工具栏「刷新」重试。' +
+      '</div>';
+}
+async function loadAll() {
+  // 不再以"localStorage 里有没有 key"作闸门: 那会把免鉴权的本地部署也误判成要输 key,
+  // 而"未授权"只能由服务端 401 说明 (getJSON 会置位并抛错)。
+  let p, m, l, pend, evos, gone, tomb;
+  try {
+    [p, m, l, pend, evos, gone, tomb] = await Promise.all([
+      API.projects(), API.memories('?status=active&limit=500'), API.links(),
+      getJSON('/api/pending'),
+      getJSON('/api/evolutions'),
+      // 回收站是附加信息: 它单独失败不该让整个看板变成"加载失败/鉴权失败"
+      // (鉴权真有问题时, 上面的 /api/projects 会先抛, 外层 catch 照样走 AUTH_REQUIRED)
+      API.removedProjects().catch(() => []),
+      API.evoTombstones().catch(() => []),
+    ]);
+  } catch (e) {
+    showKeyHint(AUTH_REQUIRED);   // 401 时输入框/角标已由 markAuthRequired 点亮并给出台词
+    return;
+  }
+  if (!Array.isArray(p) || !m || !Array.isArray(m.items)) { showKeyHint(AUTH_REQUIRED); return; }
+  clearAuthRequired();   // 拉到了 = 鉴权通过, 撤掉上一次 401 的残留提示
+  PROJS = p; MEMS = m.items; LINKS = (l && Array.isArray(l.items)) ? l.items : []; EVOS = (evos && evos.items) || [];
+  PROJS_REMOVED = Array.isArray(gone) ? gone : [];   // 回收站为空/字段缺失都不该拖垮整页加载
+  RECYCLE_N = (Array.isArray(tomb) ? tomb.filter(evoIsTomb).length : 0) + PROJS_REMOVED.length;
+  syncRecycleBadge();
+  // 进化资产 (文件式) 并入记忆流, 在「进化」档位按 文件名.类型 显示 (level=evolution)
+  EVOS.forEach(e => {
+    MEMS.push({ id: e.name, level: 'evolution', project_id: null,
+                content: (e.content || '') ? (e.name + ' — ' + e.content) : e.name,
+                created_at: '', evo: e });
+  });
+  const pn = (pend.items || []).length;
+  $('pending-n').textContent = pn;
+  $('btn-pending').classList.toggle('hot', pn > 0);
+  fillOwnerSelect();
+  renderSidebar(); renderGraph();
+}
+function fillOwnerSelect() {
+  if (!Array.isArray(PROJS)) return;
+  const sel = $('m-owner');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">全局层</option>' + PROJS.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  if (cur) sel.value = cur;
+}
+
+/* ---- 侧边栏 (快速选择) ---- */
+function treeBtn(kind, pid, name, rail, cntHtml, id) {
+  const b = document.createElement('button');
+  b.className = 'layer'; b.id = id;
+  b.innerHTML = `<span class="rail ${rail}"></span><span class="nm">${esc(name)}</span><span class="cnt">${cntHtml}</span>`;
+  b.onclick = () => selectSidebar(kind, pid);
+  return b;
+}
+
+/* ---- 项目/模块 删除 UI (垃圾桶图标内嵌到节点行右侧) ---- */
+const TRASH_ICON = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M5.5 4V2.8a.8.8 0 0 1 .8-.8h3.4a.8.8 0 0 1 .8.8V4M3.5 4l.7 9.2a.8.8 0 0 0 .8.7h6a.8.8 0 0 0 .8-.7L12.5 4M6.5 7v4M9.5 7v4"/></svg>';
+
+// 项目树节点: 名字靠左, 垃圾桶 + 记忆数量靠右
+function _projectNode(p, cntHtml) {
+  const b = document.createElement('button');
+  b.className = 'layer'; b.id = 'lg-p' + p.id;
+  const nm = document.createElement('span');
+  nm.className = 'nm'; nm.textContent = p.name;
+  const right = document.createElement('span');
+  right.className = 'right';
+  const trash = document.createElement('span');
+  trash.className = 'icon-inline'; trash.title = '删除项目';
+  trash.setAttribute('role', 'button');
+  trash.innerHTML = TRASH_ICON;
+  trash.onclick = (ev) => { ev.stopPropagation(); delProject(p); };
+  const cnt = document.createElement('span');
+  cnt.className = 'cnt'; cnt.innerHTML = cntHtml;
+  right.appendChild(trash); right.appendChild(cnt);
+  b.appendChild(nm); b.appendChild(right);
+  b.onclick = () => selectSidebar('project', p.id);
+  return b;
+}
+
+async function delProject(p) {
+  if (!confirm(`确定删除项目「${p.name}」吗？\n\n删除 = 移入回收站: 项目从列表消失、记忆停止加载，但数据保留，可恢复。`)) return;
+  // 走 postChecked: postJSON 会把 400/409 的 body 当成功返回, 于是"删不掉"会被报成"已删除"
+  try { await postChecked('/api/projects/' + p.id + '/remove'); }
+  catch (e) { alert('删除失败: ' + ((e && e.message) || e)); return; }
+  EXPANDED.delete(p.id);
+  await loadAll();
+  await refreshEvoMetaIfOpen();   // 墓碑式删除会改变该项目记忆的加载状态 -> 引用条要跟着刷
+  alert(`已删除项目「${p.name}」(在回收站里，可恢复或彻底删除)`);
+}
+
+// 读接口同理: getJSON 只对 401 抛错, 5xx/404 会把错误 body 当数据返回 —— 回收站列表若把
+// "读取失败"渲染成"空", 用户会以为里面没东西。这里显式检查 ok。
+async function getChecked(url) {
+  const r = await fetch(url);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const d = data && data.detail;
+    throw new Error(typeof d === 'string' ? d : ('HTTP ' + r.status));
+  }
+  return data;
+}
+// 写请求 + 真错误: postJSON 只对 401 抛错, 其余非 2xx 会把错误 body 原样返回 ——
+// 破坏性操作 (彻底删除/恢复) 用它就会把 400/409 当成功报出"已彻底删除"。这里显式
+// 检查 ok, 并把 detail (字符串或对象) 转成可读错误。
+async function postChecked(url, body) {
+  const r = await fetch(url, { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const d = data && data.detail;
+    throw new Error(typeof d === 'string' ? d : ('HTTP ' + r.status));
+  }
+  return data;
+}
+
+// ---- 回收站 (统一入口: 工具栏按钮 + 弹窗) ----
+// 两段同构渲染: 进化资产墓碑 + 已删除项目。类型/版本/大小/删除时间/引用数来自
+// /api/evolution/index?include_deleted=true; 项目段来自 /api/projects/removed。
+// 入口收口在这里 —— 原先侧边栏另有一段项目回收站, 同一个动作两个入口只会分叉。
+let RECYCLE_N = 0;      // 按钮徽标 = 资产墓碑数 + 已删除项目数
+
+function evoIsTomb(row) { return !!(row && (row.deleted_at || row.renamed_to)); }
+function syncRecycleBadge() {
+  const n = RECYCLE_N;
+  $('recycle-n').textContent = n ? String(n) : '';
+  $('recycle-n').style.display = n ? '' : 'none';
+  $('btn-recycle').classList.toggle('hot', n > 0);
+}
+function recNote(msg, isErr) {
+  const el = $('recycle-note');
+  el.textContent = msg || '';
+  el.classList.toggle('err', !!isErr);
+}
+// 体积/时间与进化面板同口径 (面板里也是 >1024 折成 k, 时间戳取 MM-DD HH:MM)
+function recSize(n) { return n > 1024 ? (n / 1024).toFixed(1) + 'k' : (n || 0) + 'b'; }
+function recTime(ts) { return (ts || '').slice(5, 16) || '—'; }
+
+function recRow(cells, actions) {
+  const row = document.createElement('div');
+  row.className = 'rec-row';
+  cells.forEach(c => {
+    const d = document.createElement('span');
+    d.className = 'rec-cell' + (c.cls ? ' ' + c.cls : '');
+    d.textContent = c.t;
+    row.appendChild(d);
+  });
+  const acts = document.createElement('span');
+  acts.className = 'rec-acts';
+  actions.forEach(a => {
+    const b = document.createElement('button');
+    b.className = a.hot ? 'ghost hot' : 'ghost';
+    b.textContent = a.label;
+    b.title = a.title || '';
+    b.onclick = a.run;
+    acts.appendChild(b);
+  });
+  row.appendChild(acts);
+  return row;
+}
+function recSection(title, count, rows) {
+  const box = document.createElement('div');
+  box.className = 'rec-sec';
+  const hd = document.createElement('div');
+  hd.className = 'rec-hd';
+  hd.textContent = title + ' (' + count + ')';
+  box.appendChild(hd);
+  rows.forEach(r => box.appendChild(r));
+  return box;
+}
+
+function renderRecycleBin(assets, projects) {
+  const body = $('recycle-body');
+  body.innerHTML = '';
+  if (!assets.length && !projects.length) {
+    body.appendChild(makeEl('div', 'empty',
+      '回收站是空的。删除的进化资产与项目会先到这里，可以恢复，也可以彻底删除。'));
+    return;
+  }
+  if (assets.length) {
+    body.appendChild(recSection('进化资产', assets.length, assets.map(a => {
+      const ext = a.name.indexOf('.') >= 0 ? '.' + a.name.split('.').pop() : '';
+      const type = (a.kind || 'other') + (a.ref ? ' · ref' : (ext ? ' · ' + ext : ''));
+      const ver = 'v' + (a.version || 0) + (a.renamed_to ? ' → ' + a.renamed_to : '');
+      return recRow([
+        { t: a.name, cls: 'name' },
+        { t: type },
+        { t: ver, cls: 'meta' },
+        { t: a.ref ? '—' : recSize(a.size), cls: 'meta' },
+        { t: recTime(a.deleted_at), cls: 'meta' },
+        { t: '引用 ' + (a.ref_count || 0), cls: 'meta' },
+      ], [
+        { label: '恢复', title: '恢复该资产：回到清单与看板',
+          run: () => recRestoreAsset(a.name) },
+        { label: '彻底删除', hot: true,
+          title: '永久删除该资产与它的全部历史版本（不可逆、无备份）',
+          run: () => recPurgeAsset(a.name) },
+      ]);
+    })));
+  }
+  if (projects.length) {
+    body.appendChild(recSection('已删除项目', projects.length, projects.map(p => recRow([
+      { t: p.name, cls: 'name' },
+      { t: p.remote || p.path || '—' },
+      { t: '记忆 ' + (p.mem_count || 0), cls: 'meta' },
+      { t: 'spec ' + (p.spec_count || 0), cls: 'meta' },
+      { t: recTime(p.removed_at), cls: 'meta' },
+    ], [
+      { label: '恢复', title: '恢复该项目：记忆重新加载',
+        run: () => recRestoreProject(p) },
+      { label: '彻底删除', hot: true,
+        title: '永久删除该项目与它名下的记忆（不可逆、无备份）',
+        run: () => recPurgeProject(p) },
+    ]))));
+  }
+}
+
+async function openRecycleBin() {
+  $('recycle-modal').classList.add('on');
+  $('recycle-body').innerHTML = '';
+  recNote('');
+  $('recycle-body').appendChild(makeEl('div', 'muted', '加载中…'));
+  let assets, projects;
+  try {
+    // 用 getChecked 而不是 getJSON: 读失败必须报错, 不能渲染成"空回收站"
+    [assets, projects] = await Promise.all([
+      getChecked('/api/evolution/index?include_deleted=true').then(d => d.items),
+      getChecked('/api/projects/removed').then(d => d.items),
+    ]);
+  } catch (e) {
+    $('recycle-body').innerHTML = '';
+    $('recycle-body').appendChild(makeEl('div', 'empty',
+      '回收站读取失败：' + ((e && e.message) || e)
+      + ' —— 这不代表回收站是空的，请点工具栏「刷新」重试。'));
+    return;
+  }
+  const tomb = (Array.isArray(assets) ? assets : []).filter(evoIsTomb);
+  const gone = Array.isArray(projects) ? projects : [];
+  RECYCLE_N = tomb.length + gone.length;
+  syncRecycleBadge();
+  renderRecycleBin(tomb, gone);
+}
+function closeRecycleBin() { $('recycle-modal').classList.remove('on'); }
+
+// 四个动作: 成功后就地重绘 (那行该消失) + 刷新看板; 失败只在弹窗内报错, 绝不报假成功
+async function recRestoreAsset(name) {
+  recNote('恢复中…');
+  try { await postChecked('/api/evolution/restore', { name }); }
+  catch (e) { recNote('恢复失败: ' + ((e && e.message) || e), true); return; }
+  await openRecycleBin();
+  await evoRefreshList();
+  await loadAll();
+  recNote(`已恢复 ${name}。`);
+}
+async function recPurgeAsset(name) {
+  if (!confirm(`彻底删除「${name}」？\n\n将永久删除它的索引与全部历史版本，内容对象一并回收。\n`
+               + `此操作不可恢复，也没有备份。`)) return;
+  recNote('彻底删除中…');
+  try { await postChecked('/api/evolution/purge', { name }); }
+  catch (e) { recNote('彻底删除失败: ' + ((e && e.message) || e), true); return; }
+  await openRecycleBin();
+  await evoRefreshList();
+  await loadAll();
+  recNote(`已彻底删除 ${name}：历史版本与内容对象一并回收，不可恢复。`);
+}
+async function recRestoreProject(p) {
+  recNote('恢复中…');
+  try { await postChecked('/api/projects/' + p.id + '/restore'); }
+  catch (e) { recNote('恢复失败: ' + ((e && e.message) || e), true); return; }
+  await openRecycleBin();
+  await refreshEvoMetaIfOpen();
+  await loadAll();
+  recNote(`已恢复项目「${p.name}」，其记忆重新加载。`);
+}
+async function recPurgeProject(p) {
+  const n = Number(p.mem_count) || 0, s = Number(p.spec_count) || 0;
+  if (!confirm(`彻底删除项目「${p.name}」？\n\n`
+               + `将永久删除该项目的 ${n} 条记忆、${s} 条 spec 索引，以及归档的会话/对话记录。\n`
+               + `它名下的进化资产不会被删（只解除项目标签）。\n`
+               + `此操作不可恢复，也没有备份。`)) return;
+  recNote('彻底删除中…');
+  try { await postChecked('/api/projects/' + p.id + '/purge'); }
+  catch (e) { recNote('彻底删除失败: ' + ((e && e.message) || e), true); return; }
+  EXPANDED.delete(p.id);
+  await openRecycleBin();
+  await refreshEvoMetaIfOpen();
+  await loadAll();
+  recNote(`已彻底删除项目「${p.name}」(${n} 条记忆、${s} 条 spec 索引)。`);
+}
+function renderSidebar() {
+  const box = $('tree'); box.innerHTML = '';
+  box.appendChild(treeBtn('global', null, '全局层', 'global', '∞', 'lg-global'));
+  PROJS.forEach(p => {
+    const pendTag = p.pending_count ? ` 待确认 <b>${p.pending_count}</b>` : '';
+    // 项目节点: 名字 + 行内垃圾桶 (删除项目), 点击节点本身仍为选中
+    box.appendChild(_projectNode(p, `记忆 <b>${p.mem_count}</b>${pendTag}`));
+  });
+  if (!PROJS.length) box.appendChild(makeEl('div', 'muted', '(暂无项目)'));
+  document.querySelectorAll('.layer').forEach(x => x.classList.remove('on'));
+  // 高亮: 项目 > 全局层
+  let sel = 'lg-global';
+  if (EXPANDED.size === 1) sel = 'lg-p' + [...EXPANDED][0];
+  const el = $(sel); if (el) el.classList.add('on');
+}
+function selectSidebar(kind, pid) {
+  if (kind === 'project') {
+    // 点击谁显示谁: 点其他项目直接切换; 点当前已展开的项目则收起回全局
+    if (EXPANDED.size === 1 && EXPANDED.has(pid)) EXPANDED.clear();
+    else { EXPANDED.clear(); EXPANDED.add(pid); }
+  } else {
+    EXPANDED.clear();
+  }
+  renderGraph(); renderSidebar();
+  $('graph').scrollTop = 0;
+}
+
+/* ---- 架构图: 全局/项目 两层, 每层两横向划分; 默认=全局大框(两列+嵌套项目框); 项目=大框(两列) ---- */
+function renderGraph() {
+  const globals = MEMS.filter(m => !m.project_id);
+  const selProj = EXPANDED.size ? PROJS.find(p => EXPANDED.has(p.id)) : null;
+  const selProjMems = selProj ? MEMS.filter(m => m.project_id === selProj.id) : [];
+  const cont = document.getElementById('graph');
+  const W = Math.max(cont.clientWidth || 1200, 900);
+  const padX = 28, HEAD = 56, G_H = 36, GAP = 22, BOX_H = 52, BOXGAP = 10, IN = 14, XGAP = 18;
+  const boxLeft = padX, boxW = W - padX * 2;
+  const innerLeft = boxLeft + IN, innerW = boxW - IN * 2;
+  const levels = [ ['insight','洞察','#2b6cb0','#e8f1fb'], ['evolution','进化','#7a4fb0','#f1eafa'] ];
+  function head(x, y, w, tint, col, title, sub) {
+    return `<rect x="${x}" y="${y}" width="${w}" height="${G_H}" rx="16" fill="${tint}"/>` +
+      `<text x="${x + IN}" y="${y + G_H / 2 + 6}" class="bh" style="fill:${col}">${title}</text>` +
+      `<text x="${x + w - 14}" y="${y + G_H / 2 + 6}" class="bs" text-anchor="end">${sub}</text>`;
+  }
+  function memBox(m, x, y, w, col) {
+    const t1 = (m.content || '').replace(/\s+/g, ' ').trim();
+    // 按实际列宽动态截断: 保守字宽 14px (中文全角略宽), 可用宽 = w - 34 (左右留白 + 安全余量)
+    const perLine = Math.max(4, Math.floor((w - 34) / 14));
+    const isEvo = m.level === 'evolution';
+    const ext = isEvo && m.evo ? (m.evo.ext ? '.' + m.evo.ext : '') : '';
+    const label = isEvo ? (m.evo ? `${m.evo.name}${ext}` : t1) : t1;
+    const a = label.slice(0, perLine) + (label.length > perLine ? '…' : '');
+    const b = label.length > perLine ? label.slice(perLine, perLine * 2) + (label.length > perLine * 2 ? '…' : '') : '';
+    // 名字进内联处理器: esc() 补了引号转义 (不会闭合 onclick="..."), JSON.stringify 负责 JS 串转义
+    const click = isEvo ? `openEvo(${esc(JSON.stringify(m.evo.name))})` : `openMem(${m.id})`;
+    const badge = isEvo ? '进化' : (LN[m.level] || m.level);
+    return `<g class="box" onclick="${click}"><rect x="${x}" y="${y}" width="${w}" height="${BOX_H}" rx="9"/>` +
+      `<rect x="${x}" y="${y + 8}" width="4" height="${BOX_H - 16}" rx="2" fill="${col}"/>` +
+      `<text x="${x + 12}" y="${y + 20}" class="bt" style="font-size:12px">${esc(a)}</text>` + (b ? `<text x="${x + 12}" y="${y + 33}" class="bt" style="font-size:12px">${esc(b)}</text>` : '') +
+      `<text x="${x + 12}" y="${y + BOX_H - 6}" class="bm" style="font-size:10px">${badge} · ${(m.created_at || '').slice(0, 10)}</text></g>`;
+  }
+  function levelColumns(ms, ox, oy, lvls) {
+    const cols_src = lvls || levels;
+    let s = '';
+    const colW = (innerW - GAP * (cols_src.length - 1)) / cols_src.length;
+    // 网格化: 按列宽算每行放几个记忆 (1~3 个), 压缩高度
+    const perRow = Math.max(1, Math.min(3, Math.floor((colW - 20) / 170)));
+    const boxW = (colW - 20 - (perRow - 1) * BOXGAP) / perRow;
+    const pageSize = perRow * ROWS_PER_PAGE;   // 页容量 = 整行数, 保证网格排满
+    const cols = cols_src.map(([lv, n, c, t]) => {
+      const mems = ms.filter(m => m.level === lv);
+      const total = mems.length;
+      const pages = Math.max(1, Math.ceil(total / pageSize));
+      let page = LEVEL_PAGE[lv] || 0;
+      if (page >= pages) page = 0;
+      const shown = mems.slice(page * pageSize, (page + 1) * pageSize);
+      return { lv, name: n, col: c, tint: t, total, pages, page, shown };
+    });
+    const maxRows = Math.max(...cols.map(c => Math.ceil(c.shown.length / perRow)), 1);
+    const hasPager = cols.some(c => c.pages > 1);
+    const gh = G_H + 12 + maxRows * BOX_H + (maxRows - 1) * BOXGAP + 8 + (hasPager ? 30 : 0);
+    cols.forEach((c, i) => {
+      const cx = ox + i * (colW + GAP);
+      s += `<g><rect x="${cx}" y="${oy}" width="${colW}" height="${gh}" rx="12" class="bandbox"/>` +
+        `<rect x="${cx}" y="${oy}" width="${colW}" height="${G_H}" rx="12" fill="${c.tint}"/>` +
+        `<text x="${cx + 10}" y="${oy + G_H / 2 + 6}" class="bh" style="fill:${c.col}">${c.name}</text>` +
+        `<text x="${cx + colW - 38}" y="${oy + G_H / 2 + 6}" class="bs" text-anchor="end">${c.total} 条</text>` +
+        `<text x="${cx + colW - 14}" y="${oy + G_H / 2 + 6}" class="bs" style="fill:${c.col};cursor:pointer" text-anchor="middle" onclick="openAddLevel('${c.lv}')">＋</text></g>`;
+      let by = oy + G_H + 12;
+      if (!c.shown.length) {
+        const emptyTxt = c.lv === 'evolution' ? '暂无进化资产' : '无记忆';
+        s += `<text x="${cx + 12}" y="${by + 22}" class="bs">${emptyTxt}</text>`;
+      }
+      else c.shown.forEach((m, idx) => {
+        const r = Math.floor(idx / perRow), col = idx % perRow;
+        s += memBox(m, cx + 10 + col * (boxW + BOXGAP), by + r * (BOX_H + BOXGAP), boxW, c.col);
+      });
+      if (c.pages > 1) {
+        const byy = by + (Math.ceil(c.shown.length / perRow) || 0) * (BOX_H + BOXGAP);
+        s += `<text x="${cx + 10}" y="${byy + 22}" class="bs" style="fill:${c.col};cursor:pointer;font-size:12px" onclick="prevPage('${c.lv}')">‹ 上一页</text>` +
+          `<text x="${cx + colW / 2}" y="${byy + 22}" class="bs" text-anchor="middle">第 ${c.page + 1} / ${c.pages} 页</text>` +
+          `<text x="${cx + colW - 10}" y="${byy + 22}" class="bs" style="fill:${c.col};cursor:pointer;font-size:12px" text-anchor="end" onclick="nextPage('${c.lv}')">下一页 ›</text>`;
+      }
+    });
+    return { s, gh };
+  }
+
+  let bg = '';
+  let contentBottom = 0;
+  if (selProj) {
+    // ---- 项目视图: 两横向划分 ----
+    const { s, gh } = levelColumns(selProjMems, innerLeft, HEAD + G_H + 18);
+    const pvH = G_H + 18 + gh + 30;
+    bg += `<rect x="${boxLeft}" y="${HEAD}" width="${boxW}" height="${pvH}" rx="16" class="bandbox"/>`;
+    bg += head(boxLeft, HEAD, boxW, '#f1eafa', '#7a4fb0', '项目「' + esc(selProj.name) + '」', selProjMems.length + ' 条记忆');
+    bg += s;
+    bg += `<text x="${W / 2}" y="${HEAD + pvH + 18}" class="bs" text-anchor="middle">← 侧边栏「全局层」返回总览 · 记忆卡片点开编辑</text>`;
+    contentBottom = HEAD + pvH + 18;
+  } else {
+    // ---- 全局视图: 两横向划分 + 嵌套项目框 ----
+    const { s, gh } = levelColumns(globals, innerLeft, HEAD + G_H + 18);
+    const rowN = 4, pw = (innerW - 2 * IN - (rowN - 1) * 16) / rowN, ph = 96;
+    const projRows = Math.max(1, Math.ceil(PROJS.length / rowN));
+    const projFrameH = G_H + 14 + projRows * ph + (projRows - 1) * 12 + 14;
+    const globalH = G_H + 18 + gh + XGAP + projFrameH + 16;
+    bg += `<rect x="${boxLeft}" y="${HEAD}" width="${boxW}" height="${globalH}" rx="16" class="bandbox"/>`;
+    bg += head(boxLeft, HEAD, boxW, '#e8f5ee', '#2f7d4f', '全局层 ∞', `${globals.length} 条记忆`);
+    bg += s;
+    const projTop = HEAD + G_H + 18 + gh + XGAP;
+    bg += `<rect x="${innerLeft}" y="${projTop}" width="${innerW}" height="${projFrameH}" rx="14" class="bandbox"/>`;
+    bg += head(innerLeft, projTop, innerW, '#e8f1fb', '#2b6cb0', '项目（竖向划分）', `${PROJS.length} 个`);
+    let bx = innerLeft + IN, byy = projTop + G_H + 20;
+    PROJS.forEach((p, i) => {
+      if (i > 0 && i % rowN === 0) { bx = innerLeft + IN; byy += ph + 12; }
+      bg += `<g class="box" onclick="toggleProj(${p.id})">` +
+        `<rect x="${bx}" y="${byy}" width="${pw}" height="${ph}" rx="12" class="bandbox"/>` +
+        `<rect x="${bx}" y="${byy}" width="${pw}" height="30" rx="12" fill="#e8f1fb"/>` +
+        `<text x="${bx + 12}" y="${byy + 21}" class="bt" style="fill:#2b6cb0;font-weight:bold">${esc(p.name)}</text>` +
+        `<text x="${bx + 12}" y="${byy + 48}" class="bm" style="fill:#5b8def">${p.mem_count} 条记忆${p.pending_count ? ' · 待确认 ' + p.pending_count : ''}</text>` +
+        `<text x="${bx + 12}" y="${byy + 64}" class="bs">${esc((p.charter || '').slice(0, 22))}</text>` +
+        `<text x="${bx + 12}" y="${byy + 84}" class="bs" style="fill:#8b95a9">点击进入 →</text></g>`;
+      bx += pw + 16;
+    });
+    if (!PROJS.length) bg += `<text x="${innerLeft + IN}" y="${byy + 22}" class="bs">暂无项目</text>`;
+    contentBottom = HEAD + globalH + 16;
+  }
+
+  const H = Math.max(cont.clientHeight || 640, contentBottom + padX);
+  const svg = `<svg id="graph-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="${W}" height="${H}" fill="#f6f8fb"/>` + bg + '</svg>';
+  $('graph').innerHTML = svg;
+  $('graph-svg').style.transform = 'scale(1)';
+  $('graph-sum').textContent = `记忆 ${MEMS.length} · 全局 ${globals.length} · 项目 ${PROJS.length}` + (selProj ? ' · 项目：' + selProj.name : '');
+}
+
+function prevPage(lv) {
+  LEVEL_PAGE[lv] = Math.max(0, (LEVEL_PAGE[lv] || 0) - 1);
+  renderGraph();
+}
+function nextPage(lv) {
+  LEVEL_PAGE[lv] = (LEVEL_PAGE[lv] || 0) + 1;
+  renderGraph();
+}
+
+function toggleProj(pid) {
+  if (EXPANDED.has(pid)) EXPANDED.delete(pid); else EXPANDED.add(pid);
+  renderGraph(); renderSidebar();
+}
+function zoom(f) {
+  const svg = $('graph-svg'); if (!svg) return;
+  const cur = parseFloat(svg.style.transform.replace(/[^0-9.]/g,'') || '1');
+  const nxt = Math.min(2.5, Math.max(0.4, cur * f));
+  svg.style.transform = `scale(${nxt})`; svg.style.transformOrigin = '0 0';
+}
+function zoomFit() { const svg = $('graph-svg'); if (svg) { svg.style.transform = 'scale(1)'; svg.style.transformOrigin = '0 0'; } }
+
+/* ---- 记忆弹窗 (查看/编辑/迁移/删除) ---- */
+function openMem(mid, above) {
+  const m = MEMS.find(x => x.id === mid); if (!m) return;
+  CUR_MID = mid;
+  $('m-title').textContent = '记忆详情';
+  $('m-content').value = m.content;
+  $('m-level').value = m.level || 'insight';
+  $('m-owner').value = m.project_id || '';
+  $('m-meta').textContent = `#${m.id} · ${m.project_id ? '项目「' + (m.project_name || '') + '」' : '全局层'} · ${m.created_at} · ${m.source_type === 'auto' ? '自动捕获' : '主动记忆'}`;
+  $('m-owner-hint').textContent = m.project_id ? '（改为全局层 = 上升）' : '（选择项目 = 下降）';
+  const outs = LINKS.filter(l => l.source_id === mid).map(l => l.target_id);
+  const ins = LINKS.filter(l => l.target_id === mid).map(l => l.source_id);
+  const build = [];
+  outs.forEach(t => { const tm = MEMS.find(x => x.id === t); build.push(`<span>→ <button class="m-mem" data-mem="${t}">#${t}${tm ? ' · ' + esc(tm.content.slice(0, 14)) : ''}</button></span>`); });
+  ins.forEach(s => { const sm = MEMS.find(x => x.id === s); build.push(`<span>← <button class="m-mem" data-mem="${s}">#${s}${sm ? ' · ' + esc(sm.content.slice(0, 14)) : ''}</button></span>`); });
+  // 进化资产引用: 洞察正文里的 [[evo:名字]] → 芯片, 点击跳到进化面板并选中该资产
+  const evoSeen = new Set();
+  (m.content.match(/\[\[evo:([^\]\n]+)\]\]/g) || []).forEach(tag => {
+    const name = tag.slice(6, -2);
+    if (evoSeen.has(name)) return;      // 同一张卡重复提及同一资产只出一个芯片
+    evoSeen.add(name);
+    build.push(`<span>→ <button class="m-evo" data-evo="${esc(name)}">${esc(name)}</button>（进化资产）</span>`);
+  });
+  $('m-links').innerHTML = build.length ? '链接：' + build.join('') : '链接：无';
+  $('btn-del').style.display = ''; $('btn-move').style.display = ''; $('btn-save').style.display = ''; $('btn-save').textContent = '保存修改';
+  const wasTop = $('modal').classList.contains('on-top');   // 弹窗内部互跳不该把它降层
+  $('modal').classList.toggle('on-top', !!above || wasTop);
+  $('modal').classList.add('on');
+}
+// 进化资产的唯一编辑面 = 进化面板 (避免"看板卡片"与"面板"两处编辑入口分叉)
+function openEvo(name) { closeModal(); $('modal').classList.remove('on-top'); openEvoExplorer(name); }
+
+/* ---- 进化资产编辑器 (可编辑性由服务端判定, 前端只镜像) ---- */
+const EVO_REASON = { binary:'二进制内容 · 只读', too_large:'超过可编辑上限 · 只读',
+                     ref:'引用项目仓库文件 · 只读', missing:'内容对象缺失 · 只读' };
+let EVO_CUR = null;    // {name, base_version, editable, loaded, loadedRaw} —— 当前打开资产的写上下文
+                       // (loaded = 归一形(LF) 基准, 与 textarea 回读一致; loadedRaw = 服务端原文, 含 CRLF)
+let EVO_META = {};     // name -> /api/evolution/index 行 (版本/可编辑性/墓碑)
+let EVO_MODE = 'view';        // 'view' | 'new' | 'rename' —— 工具条当前模式
+let EVO_TOMB = false;         // 当前选中项是否墓碑 (决定 #evo-del 是「删除」还是「恢复」)
+let EVO_SEL = '';             // 上一次选中的资产名 (取消新建/改名时回退到它)
+let EVO_SHOW_DELETED = false; // 清单是否显式带 include_deleted=true (服务端默认不列墓碑)
+let EVO_HIST_VER = 0;         // 0 = 正在看当前版本; >0 = 正在只读预览的历史版本号
+
+function evoNote(msg, isErr) {
+  const el = $('evo-note');
+  el.textContent = msg || '';
+  el.classList.toggle('err', !!isErr);
+}
+function evoReasonText(code) { return EVO_REASON[code] || ('不可编辑: ' + (code || '未知')); }
+// 反向引用条: 哪个洞察在支撑当前资产 (方向 ← 表示"被谁指向")。
+// 计数为 0 不隐藏而是显式说明"无人引用"——零引用是本次核查暴露过的问题, 不能靠隐身掩盖。
+function evoRenderRefs(name) {
+  const box = $('evo-refs');
+  if (!box) return;
+  const m = (EVO_META && EVO_META[name]) || null;
+  const refs = (m && Array.isArray(m.refs)) ? m.refs : null;
+  if (!refs) {
+    // refs 缺失 = 该资产不在索引里、或索引请求失败: 这是「未知」。
+    // 清空等于把信息藏起来, 写 0 又是对未知的肯定断言 —— 故给一个区别于零引用的显式文案。
+    box.innerHTML = '<span class="evo-refs-empty">← 引用信息未加载（该资产不在索引中，或索引请求失败）</span>';
+    return;
+  }
+  if (!refs.length) {
+    box.innerHTML = '<span class="evo-refs-empty">← 暂无洞察引用该资产（孤儿资产）</span>';
+    return;
+  }
+  const chips = refs.map(r => {
+    // 层级判据与 openMem 一致用 project_id (project_name 只在 JOIN 命中时才有值,
+    // 用 project_name 判会把 JOIN 落空/项目硬删的项目卡错标成「全局层」)
+    const who = r.project_id ? '项目「' + (r.project_name || '') + '」' : '全局层';
+    return `<button class="evo-ref" data-ref="${r.id}">← #${r.id} · ${esc(who)}</button>`;
+  }).join('');
+  // 外壳与芯片用 + 拼接而非模板插值: 含 ${} 的 sink 会落进 303 的 _unwrapped 白名单(本 change
+  // 无权扩), 而拼接形态能按 (选择器, RHS) 显式冻进 _DYN_SINKS —— 一处写清理由的可审计例外。
+  $('evo-refs').innerHTML = '<span class="evo-refs-sum">← ' + refs.length + ' 条洞察引用它：</span>' + chips;
+}
+
+// 记忆增删改后刷新引用信息: 只重画清单与引用条, 不动编辑器草稿。
+// 不能复用 showEvo —— 它会过 evoConfirmDiscard 弹确认框并重载编辑器内容 (草稿被丢)。
+async function refreshEvoMetaIfOpen() {
+  if (!$('evo-exp').classList.contains('on')) return;   // 面板没开就不必拉
+  await evoRefreshList();
+  if (EVO_SEL) evoRenderRefs(EVO_SEL);
+}
+
+// 409 分诊的**唯一出口** (publish 新建/保存、delete/restore、rename、rollback 共用) ——
+// 服务端把三种冲突都放在 detail 里 (web.py 的 _evo_conflict):
+//   name    目标名已是活跃资产 (only_if_new / 改名) -> 调用方给带名字与"输入仍在"的文案
+//   deleted 墓碑冲突: 版本号与 base_version **相同**却仍被拒, 原因是该名字已被删除
+//           (evolutions.py 对墓碑名恒抛 VersionConflict(deleted=True))。此分支下
+//           "刷新后重试"是**假话** —— 重试必然再次 409, 必须先「恢复」。
+//   stale   服务器已有更新版本 -> 按 spec 场景引导刷新后重试
+function evoConflict(detail, action) {
+  const d = (detail && typeof detail === 'object') ? detail : {};
+  if (d.name) return { kind: 'name', name: d.name, text: '' };
+  if (d.deleted === true) {
+    return { kind: 'deleted', text: action + '被拒: 该资产已被删除（墓碑），请先点「恢复」'
+      + '再操作；刷新或重试都不会成功。' };
+  }
+  const cur = (d.current_version != null) ? 'v' + Number(d.current_version) : '更新版本';
+  return { kind: 'stale', text: action + '被拒: 服务器已有 ' + cur + '，你的视图已过期，请刷新后重试。' };
+}
+
+// 工具条的**唯一**同步出口: 显隐/文案只在这里算 (evoRender / evoSetMode / evoReset / evoHistPreview 都调它)
+// 显隐是 (模式, 历史态, 可编辑, 有无选中) 的函数, 必须单点求值 —— 散在 evoRender 与别处必然分叉。
+function evoSyncChrome() {
+  const editing = EVO_MODE !== 'view';
+  const cur = EVO_CUR;
+  const has = !!(cur && cur.name);
+  const hist = EVO_HIST_VER > 0;
+  // 可编辑 = 服务端判定可编辑 **且不是墓碑**: 墓碑是只读预览 + 「恢复」(与 rename 对齐)。
+  // 不排除墓碑的话, "点墓碑行 -> 编辑 -> 保存"必然 409 (服务端对墓碑名的写恒冲突),
+  // 也就是 UI 给出一个永远不可能成功的入口。
+  const editable = has && !!cur.editable && !EVO_TOMB;
+  // 编辑器可见 = 内容可写: 历史态只读; 改名模式也不给内容编辑 (确认改名不用这份内容, 见 evoDirty)
+  const canEdit = EVO_HIST_VER === 0 && (EVO_MODE === 'new' || (EVO_MODE === 'view' && editable));
+  $('evo-editor').style.display = canEdit ? '' : 'none';
+  $('evo-preview').style.display = canEdit ? 'none' : '';   // 与编辑器互补
+  $('evo-nameinput').style.display = editing ? '' : 'none';
+  $('evo-cancel').style.display = editing ? '' : 'none';
+  $('evo-new').style.display = editing ? 'none' : '';
+  $('evo-rename-go').style.display = EVO_MODE === 'rename' ? '' : 'none';
+  if (EVO_MODE === 'new') {           // 新建没有前序版本, 保存按钮打的是「新建 v1」
+    $('evo-save').textContent = '新建 v1';
+    $('evo-save').style.display = hist ? 'none' : '';
+  } else {                            // view / rename: 选中且服务端判定可编辑才给保存入口
+    $('evo-save').textContent = '保存新版本';
+    $('evo-save').style.display = (!editing && !hist && editable) ? '' : 'none';
+  }
+  // 签名元素「版本牌」: 历史态显示 vN（历史）, 否则显示当前版本; 无选中整体隐藏
+  $('evo-ver').textContent = hist ? ('v' + EVO_HIST_VER + '（历史）')
+                                  : ((has && cur.base_version != null) ? 'v' + cur.base_version : '');
+  $('evo-ver').style.display = (hist || has) ? '' : 'none';
+  $('evo-ver').classList.toggle('hist', hist);
+  $('evo-reason').style.display = (EVO_HIST_VER === 0 && has && !cur.editable) ? '' : 'none';
+  $('evo-back').style.display = hist ? '' : 'none';
+  // 历史区只在浏览态出现: new/rename 下点历史行会让「面板正显示的内容」与「工具条正在改的东西」不一致
+  $('evo-hist').style.display = (EVO_MODE === 'view') ? '' : 'none';
+  $('evo-rename').style.display = (!editing && has && !EVO_TOMB) ? '' : 'none';  // 墓碑要先恢复
+  $('evo-del').style.display = (!editing && has) ? '' : 'none';
+  $('evo-del').textContent = EVO_TOMB ? '恢复' : '删除';
+  $('evo-showdel').textContent = EVO_SHOW_DELETED ? '隐藏已删除' : '显示已删除';
+  $('evo-showdel').classList.toggle('hot', EVO_SHOW_DELETED);
+}
+function evoSetMode(mode) { EVO_MODE = mode; evoSyncChrome(); }
+
+// 渲染 /api/evolution/content 响应: 只写文本/值/状态, 显隐一律交给 evoSyncChrome
+function evoRender(d) {
+  const ok = !!d.editable;
+  // 两个形都必须留: 真 textarea 的 .value 回读会把 CRLF 归一成 LF, 所以"脏判定"只能拿
+  // **归一形**比 (否则含 \r 的资产一载入就是脏, 每次切资产都弹无用确认); 而"内容未变"的
+  // 保存必须回传**原文**, 否则服务端看到 hash 变化 -> 凭空多一个版本, 并悄悄改掉整份文件的行尾。
+  const raw = d.content || '';
+  EVO_CUR = { name: d.name, base_version: d.base_version, editable: ok,
+              loadedRaw: raw, loaded: raw.replace(/\r\n?/g, '\n') };
+  EVO_TOMB = !!d.deleted_at;   // 墓碑资产: 工具条的删除按钮变成「恢复」
+  EVO_SEL = d.name;
+  EVO_HIST_VER = 0;            // 渲染 = 回到当前版本 (历史预览走 evoHistPreview)
+  $('evo-pname').textContent = d.name;
+  $('evo-reason').textContent = ok ? '' : evoReasonText(d.editable_reason);
+  $('evo-editor').value = EVO_CUR.loaded;
+  $('evo-preview').textContent = raw || '(空文件)';   // 始终写: 改名模式靠它做只读呈现
+  // 墓碑不得再承诺"保存将追加 vN" —— 服务端对墓碑名的写恒 409, 那句承诺是假话
+  evoNote(EVO_TOMB ? '该资产已删除（墓碑）：只读预览，点「恢复」后再编辑。'
+         : ok ? `可编辑 · 保存将追加 v${(d.base_version || 0) + 1}，v${d.base_version} 及更早版本不会被改写。`
+              : '该资产不可编辑，仅可预览内容。');
+  evoSyncChrome();
+}
+
+// 未保存输入的判定基准: view = 与已载入内容比; new/rename = 模式内的输入是否已填/已改
+function evoDirty() {
+  if (EVO_MODE === 'new') {
+    return $('evo-editor').value !== '' || ($('evo-nameinput').value || '').trim() !== '';
+  }
+  if (EVO_MODE === 'rename') {
+    // 编辑器比较是纵深防御: 改名模式下内容已只读 (见 evoSyncChrome), 但程序化改动同样算脏
+    return !!EVO_CUR && (($('evo-nameinput').value || '').trim() !== EVO_CUR.name
+                         || $('evo-editor').value !== EVO_CUR.loaded);
+  }
+  return !!(EVO_CUR && $('evo-editor').value !== EVO_CUR.loaded);
+}
+function evoDirtySubject() {
+  if (EVO_MODE === 'new') {
+    const n = ($('evo-nameinput').value || '').trim();
+    return n ? '正在新建的「' + n + '」' : '正在新建的资产';
+  }
+  if (EVO_MODE === 'rename') return EVO_CUR ? '「' + EVO_CUR.name + '」的改名' : '正在进行的改名';
+  return EVO_CUR ? '「' + EVO_CUR.name + '」' : '当前资产';
+}
+function evoConfirmDiscard(what) {
+  if (!evoDirty()) return true;
+  return confirm(evoDirtySubject() + ' 有未保存的输入，' + what + '会放弃它们。要继续吗？');
+}
+// 用户已确认放弃草稿 -> 把编辑区恢复到"已载入"基准, 兑现 evoConfirmDiscard 的承诺;
+// 否则闸门会为这份**已被同意放弃**的输入反复弹确认 (返回当前版本 / 切资产 / 回滚都会再问一次)。
+function evoDropDraft() { if (EVO_CUR) $('evo-editor').value = EVO_CUR.loaded; }
+
+// 打开资产: 切资产 / 重新载入同一资产都不得静默丢弃草稿
+// (语义: 读「当前版本」。base_version 恒为当前版本号, 与任何 version 参数无关 —— 见检查 302)
+async function showEvo(name) {
+  if (!evoConfirmDiscard('重新载入')) return;
+  if (EVO_MODE !== 'view') evoSetMode('view');   // 离开 new/rename 模式, 避免模式与面板内容不一致
+  document.querySelectorAll('#evo-list .evo-row').forEach(el => el.classList.remove('on'));
+  const row = Array.from(document.querySelectorAll('#evo-list .evo-row')).find(el => el.dataset.name === name);
+  if (row) row.classList.add('on');
+  evoNote('读取中…');
+  try {
+    const r = await fetch('/api/evolution/content?name=' + encodeURIComponent(name));
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    evoRender(await r.json());
+    await evoHistLoad(name);   // 先渲染资产再加载历史; 历史加载失败不影响资产渲染
+    evoRenderRefs(name);               // 反向引用随资产一起渲染 (历史预览不改它: 引用属于资产而非版本)
+  } catch (e) {
+    EVO_CUR = null;                   // 无选中态: 显隐交给 evoSyncChrome (不残留选择态按钮)
+    $('evo-preview').textContent = '(读取失败)';
+    $('evo-refs').innerHTML = '';     // 读资产失败时不得残留上一个资产的引用芯片
+    evoSyncChrome();
+    evoNote('读取失败: ' + ((e && e.message) || e), true);
+  }
+}
+
+/* ---- 版本历史 (查看 / 只读预览 / 回滚) ---- */
+// 加载历史: 取数与渲染同在 try 内 —— 渲染期异常 (如 items 不是数组) 也必须只落到历史区;
+// 失败或空只把提示写进 #evo-hist-list 内部, **不**污染 #evo-note (那里承载当前操作的结果文案)。
+async function evoHistLoad(name) {
+  try {
+    $('evo-hist-list').innerHTML = '';   // 换资产先清旧行, 免得加载期间还挂着上一个资产的历史
+    const r = await fetch('/api/evolution/history?name=' + encodeURIComponent(name));
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const items = (await r.json()).items;
+    const rows = Array.isArray(items) ? items : [];
+    if (!rows.length) {
+      $('evo-hist-list').innerHTML = '<div class="evo-empty">暂无历史版本</div>';
+      return;
+    }
+    // 版本号是整数 (Number 归一后再插值); 其余动态内容一律 esc; 按钮只带整数 data-*, 走事件委托
+    $('evo-hist-list').innerHTML = rows.map(h => {
+      const v = Number(h.version) || 0;
+      const msg = h.message ? ' · ' + esc(String(h.message)) : '';
+      return `<div class="evo-hrow"><span class="evo-hver">v${v}</span>`
+        + `<span class="evo-hmsg">${esc(String(h.created_at || ''))}${msg}</span>`
+        + `<button class="evo-hbtn" data-prev="${v}">预览</button>`
+        + `<button class="evo-hbtn" data-rollback="${v}">回滚</button></div>`;
+    }).join('');
+  } catch (e) {
+    $('evo-hist-list').innerHTML = '<div class="evo-empty">历史加载失败</div>';
+  }
+}
+
+// 只读预览某历史版本: ?version=N 的 editable 判的是该版本的 blob, 而 base_version 是当前版本,
+// 所以历史视图不允许编辑 (隐藏编辑器与保存), 只给"回滚到此版 / 返回当前版本"两个出口。
+async function evoHistPreview(version) {
+  if (!EVO_CUR) return;
+  if (EVO_MODE !== 'view') return;   // 编辑模式没有历史区可言: 不能只靠把它隐藏, 调用方可能绕过被隐藏的行
+  if (!evoConfirmDiscard('预览历史版本')) return;
+  evoDropDraft();   // 闸门已同意放弃: 兑现它, 免得后面每一步都再问一次
+  const v = Number(version) || 0;
+  const name = EVO_CUR.name;
+  try {
+    const r = await fetch('/api/evolution/content?name=' + encodeURIComponent(name) + '&version=' + v);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    EVO_HIST_VER = v;
+    $('evo-preview').textContent = d.content || '(空文件)';
+    evoSyncChrome();
+    evoNote(`正在预览 v${v}（只读），可回滚到此版或返回当前版本。`);
+  } catch (e) {
+    evoNote('历史版本读取失败: ' + ((e && e.message) || e), true);   // 失败不改历史态
+  }
+}
+
+// 返回当前版本: 重新取一遍当前内容 (evoRender 会把 EVO_HIST_VER 置 0)
+async function evoHistBack() {
+  if (!EVO_CUR) return;
+  if (EVO_HIST_VER === 0) return;    // 不在历史态就没有"返回"可言 (按钮也被隐藏)
+  if (!evoConfirmDiscard('返回当前版本')) return;
+  evoDropDraft();   // 兑现闸门: 下面的 showEvo 不会再弹一次
+  await showEvo(EVO_CUR.name);
+}
+
+// 回滚: 只改当前指针 (所有版本与内容都保留), 不带 base_version —— delta spec 的乐观锁只枚举 编辑/删除/改名
+async function evoHistRollback(version) {
+  if (!EVO_CUR) return;
+  if (EVO_MODE !== 'view') return;   // 同上: 隐藏历史区之外还要挡住被绕过的调用
+  if (!evoConfirmDiscard('回滚')) return;
+  const v = Number(version) || 0;
+  const name = EVO_CUR.name;
+  if (!confirm(`回滚到 v${v}？只改当前指针：所有版本与内容都保留，可再次回滚。`)) return;
+  // 到这里才真正放弃草稿: 回滚确认框上点取消不能丢输入; 且此后成功路径的 showEvo 不会再弹一次闸门
+  evoDropDraft();
+  evoNote('回滚中…');
+  let r;
+  try {
+    r = await fetch('/api/evolution/rollback', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, version: v }),
+    });
+  } catch (e) {
+    evoNote('回滚失败(网络): ' + ((e && e.message) || e), true);
+    return;
+  }
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 409) {
+    // 今天的后端 rollback 无乐观锁参数, 不会回 409; 仍与其余写操作共用同一分诊出口,
+    // 免得将来给它补上 base_version 时又长出一份"刷新后重试"的假话 (墓碑分支)。
+    const c = evoConflict(data && data.detail, '回滚');
+    evoNote(c.text || '回滚被拒: 服务器拒绝了本次回滚。', true);
+    return;
+  }
+  if (!r.ok) {
+    // 404 的 detail 是**字符串** (web.py 把 ValueError 映射成 HTTPException(404, str(e))), 不能当对象读
+    const d = data && data.detail;
+    evoNote('回滚失败: HTTP ' + r.status + ' · ' + (typeof d === 'string' ? d : JSON.stringify(d || {})), true);
+    return;
+  }
+  const out = (data && data.result) || {};
+  EVO_HIST_VER = 0;
+  await evoRefreshList();
+  await showEvo(name);   // 不带 version: 回滚后当前指针就是目标版本, 读「当前版本」即为回滚结果
+  evoNote(`已回滚到 v${out.version != null ? Number(out.version) || 0 : v}。`);
+}
+
+// 保存: 编辑模式带 base_version 走显式发布 (乐观锁); 新建模式无前序版本 -> only_if_new
+// 409 时保留编辑区内容, 只提示冲突 (名字冲突 / 版本冲突分诊)
+async function evoSave() {
+  if (EVO_MODE === 'new') {
+    const name = ($('evo-nameinput').value || '').trim();
+    if (!name) { evoNote('请先填写资产名字。', true); $('evo-nameinput').focus(); return; }
+    const content = $('evo-editor').value;
+    evoNote('新建中…');
+    let r;
+    try {
+      r = await fetch('/api/evolution/publish', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        // 新建没有前序版本可做乐观锁: 用 only_if_new 让"名字已是活跃资产"由服务端判 409
+        body: JSON.stringify({ name, content, only_if_new: true }),
+      });
+    } catch (e) {
+      evoNote('新建失败(网络): ' + ((e && e.message) || e) + ' —— 你的名字与内容仍在。', true);
+      return;
+    }
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 409) {
+      const c = evoConflict(data && data.detail, '新建');
+      if (c.kind === 'name') {   // 名字冲突: 停在新建模式, 名字与内容都保留
+        evoNote(`新建被拒: 名字「${c.name}」已是活跃的进化资产，请换一个名字。名字与内容都还在。`, true);
+        return;
+      }
+      evoNote(c.text + ' 名字与内容都还在。', true);
+      return;
+    }
+    if (!r.ok) {
+      const d = data && data.detail;
+      evoNote('新建失败: HTTP ' + r.status + ' · ' + (typeof d === 'string' ? d : JSON.stringify(d || {})), true);
+      return;
+    }
+    const out = (data && data.result) || {};
+    const made = out.name || name;
+    evoSetMode('view');                 // 先回 view: 名字框隐藏, 工具条交还给选中态
+    if (EVO_CUR) EVO_CUR.loaded = content;  // 记为已载入, 免得下面的刷新把自己的新建当草稿弹确认
+    await showEvo(made);                // 刷新到服务端权威状态 (新资产 = v1)
+    await evoRefreshList();
+    evoNote(`已新建 ${made} v${out.version}。`);
+    return;
+  }
+  if (!EVO_CUR) return;
+  // 服务端判定不可编辑 -> 一律不发发布请求 (调用方可能绕过被隐藏的按钮, 不能只靠 UI 挡着)
+  if (!EVO_CUR.editable) { evoNote('该资产不可编辑，不能保存。', true); return; }
+  const name = EVO_CUR.name, base = EVO_CUR.base_version;
+  const content = $('evo-editor').value;
+  // 未改过内容时回传**原文** (EVO_CUR.loadedRaw): 编辑器里是 CRLF 归一后的 LF, 拿它去发布
+  // 会让服务端把"没改"看成"改了" -> 多一个版本 + 整个文件被重写成 LF。
+  const payload = (content === EVO_CUR.loaded) ? EVO_CUR.loadedRaw : content;
+  evoNote('保存中…');
+  let r;
+  try {
+    r = await fetch('/api/evolution/publish', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, content: payload, base_version: base }),
+    });
+  } catch (e) {
+    evoNote('保存失败(网络): ' + ((e && e.message) || e) + ' —— 你的编辑仍在编辑区。', true);
+    return;
+  }
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 409) {
+    // 冲突: 编辑区内容**保持不动** (SHALL NOT 丢弃用户已编辑的内容), 只提示冲突性质
+    const c = evoConflict(data && data.detail, '保存');
+    if (c.kind === 'name') { evoNote(`保存被拒: 名字「${c.name}」已是活跃的进化资产。`, true); return; }
+    evoNote(c.text + ' 编辑内容仍在编辑区'
+            + (c.kind === 'stale' ? '（刷新前可先复制）' : '') + '。', true);
+    return;
+  }
+  if (!r.ok) {
+    const d = data && data.detail;
+    evoNote('保存失败: HTTP ' + r.status + ' · ' + (typeof d === 'string' ? d : JSON.stringify(d || {})), true);
+    return;
+  }
+  const out = (data && data.result) || {};
+  if (EVO_CUR) EVO_CUR.loaded = content;   // 记为已载入, 否则下面的刷新会把自己的保存当草稿弹确认
+  await showEvo(name);          // 先刷新到服务端权威状态 (版本牌/内容)
+  await evoRefreshList();
+  evoNote(out.changed === false ? `内容与 v${base} 相同，未产生新版本。`
+                                : `已保存为 v${out.version}（改自 v${base}）。`);
+}
+
+// 新建: 清掉当前写上下文与编辑器, 进入 'new' 模式 (发布时走 only_if_new)
+function evoNewStart() {
+  if (!evoConfirmDiscard('新建')) return;   // 有草稿先确认; 取消则一切原样
+  EVO_CUR = null;                           // 主动放弃上下文 (也免得自己的输入被当成"未保存草稿")
+  EVO_HIST_VER = 0;                         // 进入模式 = 离开历史预览 (否则编辑器会被历史态判成只读)
+  EVO_TOMB = false;
+  $('evo-editor').value = '';
+  $('evo-preview').textContent = '';
+  $('evo-reason').textContent = '';
+  $('evo-hist-list').innerHTML = '';        // 上一个资产的历史行不能挂在「新建资产」下面
+  $('evo-pname').textContent = '新建资产';
+  $('evo-nameinput').value = '';
+  evoSetMode('new');
+  evoNote('填写资产名字与内容，保存即发布 v1。');
+  $('evo-nameinput').focus();
+}
+
+// 重命名: 新名字发 v1 + 旧名转墓碑 (历史不迁移), 乐观锁用旧名字的 base_version
+function evoRenameStart() {
+  if (!EVO_CUR) return;
+  if (!evoConfirmDiscard('重命名')) return;
+  if (EVO_HIST_VER > 0) {                    // 从历史预览进入改名: 只读呈现回到「当前版本」内容
+    EVO_HIST_VER = 0;
+    $('evo-preview').textContent = EVO_CUR.loaded || '(空文件)';
+  }
+  $('evo-nameinput').value = EVO_CUR.name;   // 预填当前名字, 便于就地改
+  evoSetMode('rename');
+  evoNote('改成新名字后确认：新名字发布 v1，旧名字转为墓碑（历史不迁移）。');
+  $('evo-nameinput').focus();
+}
+async function evoRenameGo() {
+  if (!EVO_CUR) { evoNote('请先选择一个资产再重命名。', true); return; }
+  const name = EVO_CUR.name, base = EVO_CUR.base_version;
+  const newName = ($('evo-nameinput').value || '').trim();
+  if (!newName) { evoNote('新名字不能为空。', true); $('evo-nameinput').focus(); return; }
+  evoNote('重命名中…');
+  let r;
+  try {
+    r = await fetch('/api/evolution/rename', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, new_name: newName, base_version: base }),
+    });
+  } catch (e) {
+    evoNote('重命名失败(网络): ' + ((e && e.message) || e) + ' —— 名字与内容仍在。', true);
+    return;
+  }
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 409) {
+    const c = evoConflict(data && data.detail, '重命名');
+    if (c.kind === 'name') {   // 目标名字活跃: 停在改名模式, 输入保留
+      evoNote(`重命名被拒: 名字「${c.name}」已是活跃的进化资产，请换一个名字。`, true);
+      return;
+    }
+    evoNote(c.text, true);
+    return;
+  }
+  if (!r.ok) {
+    const d = data && data.detail;
+    evoNote('重命名失败: HTTP ' + r.status + ' · ' + (typeof d === 'string' ? d : JSON.stringify(d || {})), true);
+    return;
+  }
+  const out = (data && data.result) || {};
+  EVO_MODE = 'view'; EVO_CUR = null;   // 旧名字已成墓碑: 写上下文整体换掉
+  await evoRefreshList();
+  await showEvo(out.new_name || newName);
+  evoNote(`已重命名 ${out.old_name || name} → ${out.new_name || newName}（历史不迁移，旧名字转为墓碑，可恢复）。`);
+}
+// 取消 = 主动放弃 (先清 EVO_CUR, 否则回退时会弹"未保存"确认), 再回退到上次选中的资产
+async function evoModeCancel() {
+  EVO_MODE = 'view'; EVO_CUR = null;
+  $('evo-nameinput').value = '';   // 放弃的输入不留在框里 (两个模式都会在显示前重设它, 这里只是收拾干净)
+  if (EVO_SEL) await showEvo(EVO_SEL); else evoReset();
+}
+
+// 删除 / 恢复二合一: 墓碑资产打 restore, 活跃资产打 delete (墓碑式, 历史与内容全部保留)
+async function evoDeleteSelected() {
+  if (!EVO_CUR) return;
+  const name = EVO_CUR.name, base = EVO_CUR.base_version;
+  const tomb = EVO_TOMB;
+  if (!tomb && !confirm(`删除「${name}」？墓碑式：从清单与看板消失，历史版本与内容全部保留，之后可恢复。`)) return;
+  evoNote(tomb ? '恢复中…' : '删除中…');
+  let r;
+  try {
+    r = await fetch(tomb ? '/api/evolution/restore' : '/api/evolution/delete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(tomb ? { name } : { name, base_version: base }),
+    });
+  } catch (e) {
+    evoNote((tomb ? '恢复失败(网络): ' : '删除失败(网络): ') + ((e && e.message) || e), true);
+    return;
+  }
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 409) {
+    const c = evoConflict(data && data.detail, tomb ? '恢复' : '删除');
+    if (c.kind === 'name') {
+      evoNote(`操作被拒: 名字「${c.name}」已是活跃的进化资产。`, true);
+      return;
+    }
+    await evoRefreshList();   // 陈旧视图: 先把清单刷到服务端状态
+    evoNote(c.text, true);
+    return;
+  }
+  if (!r.ok) {
+    const d = data && data.detail;
+    evoNote((tomb ? '恢复失败: HTTP ' : '删除失败: HTTP ') + r.status + ' · '
+            + (typeof d === 'string' ? d : JSON.stringify(d || {})), true);
+    return;
+  }
+  const out = (data && data.result) || {};
+  await evoRefreshList();
+  if (tomb) {                       // 已复活: 重新载入服务端权威状态
+    await showEvo(name);
+    evoNote(out.changed === false ? `${name} 本就活跃，无需恢复。` : `已恢复 ${name}。`);
+  } else {                          // 已墓碑: 该资产不在默认清单里了, 面板回到未选中态
+    EVO_CUR = null;
+    evoReset();
+    evoNote(out.changed === false ? `${name} 已是墓碑态，无需重复删除（可恢复）。`
+                                  : `已墓碑 ${name} —— 从清单与看板消失，历史与内容全部保留，可恢复。`);
+  }
+}
+
+// 显示/隐藏墓碑: 清单的两个请求都要显式带 include_deleted (服务端默认不列墓碑)
+async function evoToggleDeleted() {
+  EVO_SHOW_DELETED = !EVO_SHOW_DELETED;
+  evoSyncChrome();
+  const err = await evoRefreshList();
+  evoNote(err ? (AUTH_REQUIRED ? err : '资产清单加载失败: ' + err)
+              : (EVO_SHOW_DELETED ? '已显示墓碑（已删除）资产：选中后可恢复。' : '已隐藏墓碑资产。'), !!err);
+}
+
+/* ---- 进化文件目录 (file-explorer) ---- */
+// 无原型表: ext 来自文件名 (可控), 走原型链会把 constructor 之类解析成 Object 的成员
+const EVO_ET = Object.assign(Object.create(null), { sh:'et-sh', py:'et-py', md:'et-md', yml:'et-yml', yaml:'et-yml',
+                 db:'et-db', json:'et-db', txt:'et-txt' });
+function evoChip(ext) {
+  const cls = EVO_ET[ext] || 'et-txt';
+  return '<span class="evo-ic ' + cls + '">' + esc((ext || '·').slice(0, 3)) + '</span>';
+}
+
+// 清单读不到 ≠ 没有资产。401 / 网络失败都必须把面板文案改成实话,
+// 否则"服务器版本库 · 0 个资产"会让用户以为自己没有资产、被误导去用 CLI 沉淀。
+function evoRenderAuthNeeded() {
+  EVO_META = {};
+  const auth = AUTH_REQUIRED;
+  $('evo-path').textContent = auth ? '服务器版本库（需要 API Key）' : '服务器版本库（清单不可用）';
+  $('evo-list').innerHTML = auth
+    ? '<div class="evo-empty">未授权：需要 API Key<br><span style="color:var(--dim)">在顶部 API Key 框粘贴 LAVATAR_API_KEY 后回车，页面会自动刷新。</span></div>'
+    : '<div class="evo-empty">资产清单加载失败<br><span style="color:var(--dim)">检查后端服务，或点工具栏「刷新」重试。</span></div>';
+  evoNote(auth ? '未授权：需要 API Key 才能读取服务器版本库。' : '资产清单加载失败。', true);
+}
+async function evoRefreshList() {
+  let items, idx = {};
+  const q = EVO_SHOW_DELETED ? '?include_deleted=true' : '';   // 墓碑只在显式要求时列举
+  try {
+    // 401 在这里抛「未授权」, 而不是把 {"error":"unauthorized"} 当成"空清单"
+    const r = await getJSON('/api/evolutions' + q);
+    items = r.items || [];
+    // 路径从服务器读 (看板由服务器提供, 该显示服务器的库位置, 不写死客户端路径)
+    try { idx = await getJSON('/api/evolution/index' + q); } catch (e) { idx = {}; }
+  } catch (e) {
+    evoRenderAuthNeeded();
+    return (e && e.message) || String(e);
+  }
+  EVO_META = {};
+  (idx.items || []).forEach(x => { if (x && x.name) EVO_META[x.name] = x; });
+  const dirs = (idx && idx.dirs) || {};
+  $('evo-path').textContent = dirs.content
+    ? `服务器内容库 ${dirs.content} · ${items.length} 个资产（版本化）`
+    : `服务器版本库 · ${items.length} 个资产`;
+  let html = '';
+  if (!items.length) {
+    html = '<div class="evo-empty">暂无进化资产<br><span style="color:var(--dim)">用命令行 lavatar evolution add 沉淀，或发布一个再回来编辑。</span></div>';
+  } else {
+    const walk = (nodes, depth) => {
+      let s = '';
+      for (const n of nodes) {
+        if (n.is_dir) {
+          s += `<div class="evo-group">${'&nbsp;'.repeat(depth)}📁 ${esc(n.name)}/</div>` + walk(n.children || [], depth + 1);
+        } else {
+          const m = EVO_META[n.name] || {};
+          const tomb = !!(m.deleted_at || '');
+          const v = (m.base_version != null) ? 'v' + m.base_version + ' · ' : '';
+          const sz = (n.size ? (n.size>1024?(n.size/1024).toFixed(1)+'k':n.size+'b') : '') + ' · ' + (n.mtime||'');
+          // 墓碑行: meta 前缀「已删除」, 改名场景指出新名字 (与其余动态内容一样经 esc)
+          const tag = tomb ? ('已删除' + (m.renamed_to ? ' → ' + m.renamed_to : '') + ' · ') : '';
+          // 取不到 ref_count 就不显示计数 —— 写 0 是对未知的肯定断言 (只有真的 0 才显示「0 引用」)
+          const refTag = tomb ? '' : (m.ref_count != null ? ` · ${m.ref_count} 引用` : '');
+          s += `<div class="evo-row${tomb ? ' tomb' : ''}" data-name="${esc(n.name)}">${evoChip(n.ext)}<span class="evo-name">${esc(n.name)}</span><span class="evo-meta">${esc(tag + v + sz + refTag)}</span></div>`;
+        }
+      }
+      return s;
+    };
+    html = walk(items, 0);
+  }
+  $('evo-list').innerHTML = html;
+  return '';
+}
+
+function evoReset() {
+  EVO_CUR = null;
+  EVO_MODE = 'view'; EVO_TOMB = false; EVO_SEL = '';   // 回到未选中态: 工具条交还给「＋ 新建」
+  EVO_HIST_VER = 0;                                    // 未选中 = 没有历史可看
+  $('evo-nameinput').value = '';
+  $('evo-pname').textContent = '未选择资产';
+  $('evo-reason').textContent = '';
+  $('evo-editor').value = '';
+  $('evo-preview').textContent = '点击左侧条目查看内容';
+  $('evo-hist-list').innerHTML = '';
+  $('evo-refs').innerHTML = '';
+  evoNote('可编辑资产点开后可直接改，保存会追加新版本。');
+  evoSyncChrome();   // 显隐单一出口 (含 #evo-ver / #evo-editor / #evo-preview / #evo-back)
+}
+async function openEvoExplorer(name) {
+  // 面板入口 (看板卡片 / 工具条「进化」) 也必须过闸门: evoReset() 会清空编辑区
+  if (!evoConfirmDiscard('打开进化面板')) return;
+  const err = await evoRefreshList();
+  evoReset();
+  $('evo-exp').classList.add('on');
+  if (err) evoNote(AUTH_REQUIRED ? err : ('资产清单加载失败: ' + err), true);
+  if (name) await showEvo(name);
+}
+function closeEvoExp() { $('evo-exp').classList.remove('on'); }
+
+function closeModal() { $('modal').classList.remove('on'); $('modal').classList.remove('on-top'); CUR_MID = null; }
+async function saveEdit() {
+  if (CUR_MID == null) return saveAdd();
+  const content = $('m-content').value.trim(); if (!content) return alert('内容不能为空');
+  await API.review({ id: CUR_MID, action: 'edit', content });
+  await loadAll(); await refreshEvoMetaIfOpen(); closeModal(); alert('已保存 #' + CUR_MID);
+}
+async function applyMove() {
+  if (CUR_MID == null) return;
+  const owner = $('m-owner').value;
+  if (owner === '') await API.promote(CUR_MID); else await API.demote(CUR_MID, Number(owner));
+  await loadAll(); await refreshEvoMetaIfOpen(); closeModal(); alert('已移动 #' + CUR_MID + (owner === '' ? ' → 全局层' : ' → 项目'));
+}
+async function delMem() {
+  if (CUR_MID == null) return;
+  if (!confirm('确定删除记忆 #' + CUR_MID + ' 吗？')) return;
+  await API.review({ id: CUR_MID, action: 'delete' });
+  await loadAll(); await refreshEvoMetaIfOpen(); closeModal(); alert('已删除 #' + CUR_MID);
+}
+
+/* ---- 待确认洞察 (B 类确认关卡) ---- */
+async function openPending() {
+  const box = $('pending-list');
+  let items = [];
+  try {
+    items = (await getJSON('/api/pending')).items || [];
+  } catch (e) {
+    // 401 / 网络失败不能在"待确认"里显示成"暂无" —— 那会让人以为真没有待确认项
+    box.innerHTML = '<div class="empty">读取失败：' + esc((e && e.message) || String(e)) + '</div>';
+    $('pending-modal').classList.add('on');
+    return;
+  }
+  if (!items.length) box.innerHTML = '<div class="empty">暂无待确认洞察</div>';
+  else box.innerHTML = items.map(m => `
+    <div style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px">
+      <div style="font-size:13px;color:var(--fg);margin-bottom:6px">${esc(m.content)}</div>
+      <div style="font-size:11px;color:var(--dim);margin-bottom:8px">#${m.id} · ${m.project_name ? '项目「'+esc(m.project_name)+'」' : '全局层'} · ${(m.created_at||'').slice(0,16)}</div>
+      <div class="row" style="justify-content:flex-end">
+        <button class="ghost" onclick="confirmPending(${m.id},'delete')">删除</button>
+        <button class="act" onclick="confirmPending(${m.id},'keep')">保留</button>
+      </div>
+    </div>`).join('');
+  $('pending-modal').classList.add('on');
+}
+function closePending() { $('pending-modal').classList.remove('on'); }
+async function confirmPending(id, action) {
+  await API.review({ id, action });
+  await loadAll(); await refreshEvoMetaIfOpen(); openPending();
+}
+
+/* ---- 添加记忆 / 注册项目 ---- */
+// 缺段判定: 逐行扫描, 标签行开一个段, 段体 = 标签后残余 + 直到下一个标签之前的行;
+// 段体去空白后为空即未填, 标签整段缺失也算未填 (用户把模板删净改回自由文本 => 三段全缺)。
+// 纯判定, 不改写用户内容 —— 软提示的资源在这里, 拦不拦由 saveAdd 决定。
+function missingCardSections(text) {
+  const filled = {};
+  let cur = null;
+  String(text || '').split('\n').forEach(ln => {
+    const m = ln.match(/^\s*(要点|背景|影响)\s*(?:\/以后注意|\/为什么)?\s*[:：]\s*(.*)$/);
+    if (m) { cur = m[1]; if (m[2].trim()) filled[cur] = true; return; }
+    if (cur && ln.trim()) filled[cur] = true;
+  });
+  return CARD_LABELS.filter(l => !filled[l]);
+}
+function openAdd() {
+  const c = $('m-content');
+  c.value = CARD_TEMPLATE;   // 默认给三段骨架, 用户只填内容 (两个入口都走这里)
+  $('m-level').value = 'insight';
+  $('m-owner').value = EXPANDED.size === 1 ? String([...EXPANDED][0]) : '';
+  $('m-meta').textContent = '新建记忆'; $('m-links').textContent = '';
+  $('m-title').textContent = '新建记忆';
+  $('btn-del').style.display = 'none'; $('btn-move').style.display = 'none'; $('btn-save').textContent = '记住';
+  CUR_MID = null;
+  $('modal').classList.add('on');
+  c.focus();
+  c.setSelectionRange(3, 3);   // 光标落到「要点：」行末, 打开即可输入 (不设则落点随浏览器而异)
+}
+function openAddLevel(level) {
+  openAdd();
+  $('m-level').value = level || 'insight';
+  $('m-owner').value = EXPANDED.size === 1 ? String([...EXPANDED][0]) : '';
+}
+async function saveAdd() {
+  const content = $('m-content').value.trim(); if (!content) return alert('内容不能为空');
+  // 软提示: 缺段只提醒一次、不阻断 —— 残卡离开原对话读不懂, 但"一行结论也比没有强"仍该允许。
+  // 只在新建路径触发: saveEdit 在 CUR_MID!=null 时走 edit 分支, 存量卡不受影响。
+  const missing = missingCardSections(content);
+  // 预填的骨架原样没动 = 什么都没写: 三段标签都在、正文一段都没有, 按空内容拦下。
+  // 不加这条, 预填会把「空表单」变成「有内容」, 连点两下就存进一张全空卡。
+  if (missing.length === CARD_LABELS.length && CARD_LABELS.every(l => content.indexOf(l) >= 0))
+    return alert('内容不能为空：三段都还没填');
+  if (missing.length && !confirm(`还有段落没填：${missing.join('、')}。\n\n三段卡离开原对话才算自包含，仍要保存吗？`)) return;
+  const level = $('m-level').value;
+  const body = { content, level };
+  if ($('m-owner').value) body.project_id = Number($('m-owner').value);
+  const r = await API.remember(body);
+  await loadAll(); await refreshEvoMetaIfOpen(); closeModal(); alert('已记住 #' + r.id);
+}
+function toggleReg() { $('reg-form').classList.toggle('on'); }
+async function organize() {
+  if (!confirm('整理会把语义相近的记忆合并成一条（不跨项目/等级）。确定执行？')) return;
+  const btn = event && event.target;
+  try {
+    const r = await (await fetch('/api/organize', {method:'POST'})).json();
+    await loadAll(); await refreshEvoMetaIfOpen();
+    alert(`整理完成: 合并 ${r.merged} 组, 删除 ${r.removed} 条冗余记忆`);
+  } catch (e) { alert('整理失败: ' + ((e && e.message) || e)); }
+}
+async function addProject() {
+  const body = { name: $('pj-name').value.trim(), path: $('pj-path').value.trim(), charter: $('pj-charter').value.trim() };
+  if (!body.name) return alert('需要项目名');
+  const r = await API.addProject(body);
+  try { await API.sync(r.id); } catch (e) { /* 路径无效等, 忽略 */ }
+  $('pj-name').value=''; $('pj-path').value=''; $('pj-charter').value=''; toggleReg();
+  await loadAll();
+}
+$('modal').addEventListener('click', e => { if (e.target === $('modal')) closeModal(); });
+// 行内 onclick 拼资产名会被引号逃逸, 故用事件委托 + data-name (dataset 已自动解码实体)
+$('evo-list').addEventListener('click', ev => {
+  const row = ev.target && ev.target.closest ? ev.target.closest('.evo-row') : null;
+  if (row && row.dataset.name) showEvo(row.dataset.name);
+});
+// 反向引用芯片: 只带整数 data-ref, 点击打开记忆弹窗并**置于进化面板之上** (above=true),
+// 关闭后仍回到面板 (面板本身没被关掉)。
+document.addEventListener('click', e => {
+  // 记忆弹窗里的 [[evo:名字]] 芯片: 资产名只走 data-evo (dataset 自动解码实体), 不再拼进 JS 串;
+  // 分支必须排在下面 `if (!chip) return` 之前, 否则永远到不了 (两处选择器互斥)
+  const evoBtn = e.target.closest && e.target.closest('#m-links .m-evo');
+  if (evoBtn) { openEvo(evoBtn.dataset.evo); return; }
+  // 记忆弹窗里的 [[m:N]] 链接芯片: 整数 id 只走 data-mem, 同样不再拼行内 onclick
+  const memBtn = e.target.closest && e.target.closest('#m-links .m-mem');
+  if (memBtn) { openMem(Number(memBtn.dataset.mem)); return; }
+  const chip = e.target.closest && e.target.closest('#evo-refs .evo-ref');
+  if (!chip) return;
+  const id = Number(chip.dataset.ref);
+  if (id) openMem(id, true);         // above=true: 弹窗浮在进化面板之上, 关闭后回到面板
+});
+// 历史行: 只带整数 data-prev / data-rollback (资产名绝不拼进行内处理器), 委托到 #evo-hist-list
+$('evo-hist-list').addEventListener('click', ev => {
+  if (!ev.target || !ev.target.closest) return;
+  const pv = ev.target.closest('[data-prev]');
+  if (pv && pv.dataset && pv.dataset.prev) { evoHistPreview(Number(pv.dataset.prev)); return; }
+  const rb = ev.target.closest('[data-rollback]');
+  if (rb && rb.dataset && rb.dataset.rollback) evoHistRollback(Number(rb.dataset.rollback));
+});
+// 返回当前版本: 与历史行一样走事件绑定 (显隐由 evoSyncChrome 统一决定)
+$('evo-back').addEventListener('click', () => { evoHistBack(); });
+// 名字框回车 = 确认当前模式 (新建 -> 发布; 改名 -> 改名), 免得必须去点按钮
+$('evo-nameinput').addEventListener('keydown', ev => {
+  if (ev.key !== 'Enter') return;
+  if (EVO_MODE === 'rename') evoRenameGo();
+  else if (EVO_MODE === 'new') evoSave();
+});
+$('m-content').addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+(async function boot() {
+  // /api/health 同样在鉴权闸门内: 401 时 h.ok 为 undefined, 不能显示成"后端: undefined"
+  let h = {};
+  try { h = await getJSON('/api/health'); } catch (e) { /* markAuthRequired 已置位并提示 */ }
+  $('backend').textContent = (h && h.ok) ? ('后端: ' + h.backend) : '后端: 未授权';
+  await loadAll();
+})();
+
+// 待确认角标实时刷新: 后台插件会持续捕获, 角标不能只靠页面加载时刷新一次
+setInterval(async () => {
+  try {
+    const r = await getJSON('/api/pending');
+    const n = (r.items || []).length;
+    $('pending-n').textContent = n;
+    $('btn-pending').classList.toggle('hot', n > 0);
+  } catch (e) { /* 轮询失败: 保留上一次角标, 不自造 0 (401 已由 markAuthRequired 提示) */ }
+}, 30000);
+
+</script>
+</body>
+</html>
