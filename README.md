@@ -13,10 +13,12 @@
 - **Recall loop**: new sessions automatically recall related insights and answer "where did I leave off / what did we decide"
 - **Spec loop**: new proposals are checked against a project spec's boundary conditions, producing a ✅ pass / ⚠️ warn / ❌ fail report
 - **Write modes**: automatic capture (B, AI distills → you confirm) and active memory (C, your call); **insights take effect only after you approve them** — every entry is traceable to its source
-- **Evolution assets**: reusable scripts / tools / templates live in a **server-side versioned content-addressed store** (sha256-named, append-only, rollback-able); `~/.lavatar/evolution/` is only a reproducible **read-only cache** (`pull` / `publish` / `status`) that an insight points to with `[[evo:name.ext]]`
+- **Evolution assets**: reusable scripts / tools / templates live in a **server-side versioned content-addressed store** (sha256-named, append-only, rollback-able, keeping the last N versions — default 5, current version never pruned); `~/.lavatar/evolution/` is only a reproducible **read-only cache** (`pull` / `publish` / `status`) that an insight points to with `[[evo:name.ext]]`. The store holds **data and executables only** — specs, rules and prose belong in insights, and `evolution audit` only flags suspected misfiling
 - **Admission & organization**: a **deterministic admission gate** runs first (pure script, no LLM — the `skip` tier costs zero calls) and only accepts decisions / agreements / rules / lessons, judged on user turns with negation scoping; then code-enforced filtering of "what was done" (goes to git/spec, not the brain), **conflict detection** between insights, and an `organize` action that merges semantically-similar insights in one click
-- **Works out of the box**: the first `setup` seeds 4 generic insights plus generic evolution files (insight format model / admission standard / attribution conventions + example scripts) — idempotent, and deleted seeds are never re-added
+- **Works out of the box**: the first `setup` seeds 4 generic insights plus 2 example scripts (published as evolution assets; seeds contain no prose documents) — idempotent, and deleted seeds are never re-added
 - **Two-axis vertical layering**: global → project; concrete work stays in the repo, the brain only tracks direction and decisions
+- **Project identity is the git remote**: a project is keyed by its normalized `origin` (`host/group/repo`), the local path is only "where it was last seen"; duplicates are found with `proj dupes` and merged with `proj merge` (rollback-able)
+- **Delete in two steps**: `evolution delete` / `proj rm` only move an object to the **recycle bin** (a tombstone you can `restore`); only `purge` is permanent — irreversible, no backup, and accepted only for objects already in the bin. Purging a project keeps its `review_log` trail (admission precision is computed from it) and unbinds its evolution assets instead of deleting them
 - **Multi-client**: CLI + Web panel + REST API + MCP (Claude Code / Codex / DSH plugin), wired up via a single `install` wizard
 
 ## The problem it solves
@@ -26,47 +28,15 @@ l-avatar settles "what you did, what you decided, what the constraints are" into
 
 ## Architecture overview
 
-l-avatar separates the **access layer** (CLI / Web / REST API / MCP) from the **core logic** (memory, projects, ask, supervise — pure functions) and the **storage & model layers**:
+l-avatar separates the **access layer** (CLI / Web / REST API / MCP) from the **backend service** (admission gate + core logic — pure functions) and the **storage & model layers**:
 
-```mermaid
-flowchart TB
-    subgraph 访问层["Access layer (any device / browser / AI tool)"]
-        CLI["CLI<br/>init / proj / remember / capture / evolution / review / recall / conflicts / ask / supervise"]
-        WEB["Web panel<br/>memory workbench (tree + graph) + Q&A<br/>FastAPI + single-page HTML"]
-        API["REST API<br/>/api/ask /api/capture /api/organize /api/supervise ..."]
-        MCP["MCP<br/>stdio + HTTP(/mcp)<br/>Claude Code / Codex / DSH integration"]
-    end
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/lavatar-architecture.dark.png">
+  <img alt="l-avatar architecture: access layer (DSH plugin, Web panel, AI tool clients, CLI) → backend service (FastAPI REST + MCP server behind auth, admission gate, core logic) → model layer (LLM API, Embedding) and storage (SQLite lavatar.db, content-addressed evolution store)" src="docs/diagrams/lavatar-architecture.light.png">
+</picture>
 
-    subgraph 核心["Core logic (pure functions, decoupled from access)"]
-        MEM["Memory<br/>remember(C) / capture(B) / review / recall / conflicts / organize"]
-        PROJ["Projects<br/>proj add / sync / rm / restore / spec-format-agnostic index"]
-        CHAT["Ask module<br/>recall loop"]
-        SUPE["Supervise module<br/>spec loop"]
-    end
-
-    subgraph 存储["Storage"]
-        DB[("SQLite lavatar.db<br/>projects / sessions / insights / specs_index<br/>threads / messages / memory_links / recall_log<br/>project_removals / memories_fts")]
-        EVO[("data/evolution/ + evo_versions (server-authoritative, versioned)<br/>~/.lavatar/evolution/ is just a read-only cache, linked by [[evo:name.ext]]")]
-    end
-
-    subgraph 模型["Model layer (cloud API, not self-hosted)"]
-        LLM["LLM<br/>distill / ask / supervise"]
-        EMB["Embedding<br/>vectorize insights for recall"]
-    end
-
-    CLI --> MEM & PROJ & CHAT & SUPE
-    WEB --> MEM & PROJ & CHAT & SUPE
-    API --> MEM & PROJ & CHAT & SUPE
-    MCP --> MEM & PROJ & CHAT & SUPE
-    MEM --> DB & EVO
-    PROJ --> DB
-    CHAT --> DB
-    SUPE --> DB
-    PROJ -. read-only index .-> REPO["Project repo<br/>.specs/ & doc/adr/ (authoritative)"]
-    MEM --> EMB & LLM
-    CHAT --> LLM
-    SUPE --> LLM
-```
+> Interactive version — pan/zoom, search, guided chapters (write path / read path / two-step delete / entry points), light & dark, PNG & SVG export: [`docs/diagrams/lavatar-architecture.html`](docs/diagrams/lavatar-architecture.html).
+> It is generated from [`docs/diagrams/lavatar-architecture.json`](docs/diagrams/lavatar-architecture.json), where every node is bound to the source file it was verified against.
 
 > With `BRAIN_LLM=dummy` the model layer is replaced by a built-in offline backend — no network and no API key needed.
 

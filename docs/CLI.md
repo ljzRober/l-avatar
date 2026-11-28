@@ -16,7 +16,7 @@ lavatar log "一句话摘要" [--title 标题] [--project id]        # L0 流水
 lavatar remember "内容" [--level insight] [--project id] [--reason 缘由] [--confirmed]
 lavatar capture "本次内容" [--project id] [--title 标题] [--session-key id] [--global-fallback]
 lavatar gate "文本"                                 # 准入闸门自测: 判定/命中/理由 (纯脚本, 不调 LLM)
-lavatar seed [--force] [--dry-run]                  # 首次种子内容: 通用洞察 + 通用进化文件 (幂等)
+lavatar seed [--force] [--dry-run]                  # 首次种子内容: 4 条通用洞察 + 示例脚本 (幂等)
 lavatar evolution add <名> [--kind script|tool|command|model|other] [--content 内容] [--ref 路径] [--reason 说明] [--project id]
 lavatar evolution list                                # 当前版本 / 哈希 / 大小
 lavatar evolution pull <名…> | --all [--force]        # 服务器 → 本地缓存 (拒绝覆盖本地已改的文件)
@@ -68,7 +68,8 @@ lavatar 的记忆只有一种正式等级——**洞察 (insight)**(见 [CONCEPT
   `skip`(0 次 LLM 调用)/ `candidate`(直接成卡)/ `uncertain`(先一次 1/0 判定)三档,只收「决策/约定/规则/教训」;
   只看用户轮、遵循否定作用域、单轮最多 2 条。描述"做了什么"(修复/重构/改接口/修 bug)的内容不进记忆,归 git 与 spec;
   过短(< 4 字)的琐碎记录丢弃;向量去重之外再做归一化文本去重。用 `lavatar gate "<文本>"` 可自测判定。
-- **首次种子内容**:`lavatar setup` 默认种入 4 条通用洞察 + 通用进化文件(幂等,删掉不回灌),`--no-seed` 跳过,
+- **首次种子内容**:`lavatar setup` 默认种入 4 条通用洞察 + 2 个示例脚本(`lavatar-backup.sh` / `lavatar-pending-digest.sh`,
+  以进化资产发布;按**内容三类归位**,种子**不含说明性文档**,幂等,删掉不回灌),`--no-seed` 跳过,
   `lavatar seed [--force] [--dry-run]` 单独重放。
 - **ingest 剥噪**:`capture` 前剥离宿主注入的标签块(`<system-reminder>`/`<private>`/`<claude-mem-context>`/`<available_skills>`/`<injected>`/`<context>`)。
 

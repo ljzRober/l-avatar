@@ -13,10 +13,12 @@
 - **回顾环**:新会话自动召回相关洞察,回答"我上次做到哪、定了什么"
 - **规范环**:新提议对照项目 spec 的边界条件,输出 ✅通过 / ⚠️警告 / ❌违反 检查报告
 - **写入方式**:自动捕获(B, AI 提炼→你确认)与主动记忆(C, 你说算);**洞察一律经你盖章才生效**,每条可追溯来源
-- **进化资产**:可复用的脚本/工具/模板存进**服务器侧版本化内容寻址库**(sha256 命名、只追加、可回滚),本地 `~/.lavatar/evolution/` 只是可复现的**只读缓存**(带 manifest,支持 `pull`/`publish`/`status`);洞察用 `[[evo:name.ext]]` 指向
+- **进化资产**:可复用的脚本/工具/模板存进**服务器侧版本化内容寻址库**(sha256 命名、只追加、可回滚、保留最近 N 版,默认 5,当前版本永不剪),本地 `~/.lavatar/evolution/` 只是可复现的**只读缓存**(带 manifest,支持 `pull`/`publish`/`status`);洞察用 `[[evo:name.ext]]` 指向。库里**只装数据与可执行产物**——规范/准则/说明写成洞察,`lavatar evolution audit` 只提示疑似错位
 - **准入与整理**:**确定性准入闸门**先判(纯脚本、不调 LLM,skip 档零调用)、只收"决策/约定/规则/教训",再看用户轮并遵循否定作用域;代码强制过滤"做了什么"(归 git/spec, 不进大脑)、**洞察矛盾检测**、`organize` 一键语义合并相近洞察
-- **开箱即用**:首次 `setup` 自动种入 4 条通用洞察 + 通用进化文件(洞察格式模型 / 记忆准入标准 / 会话归属约定 + 示例脚本),幂等且删掉不回灌
+- **开箱即用**:首次 `setup` 自动种入 4 条通用洞察 + 2 个示例脚本(以进化资产发布;种子不含说明性文档),幂等且删掉不回灌
 - **两轴竖向分层**:全局层 → 项目;具体事务留在仓库,大脑只管方向和决策
+- **项目身份是 git remote**:项目按归一化的 `origin`(`host/group/repo`)认领,本地路径只作"最近一次看到的位置";重复项目用 `proj dupes` 探测、`proj merge` 合并(可回滚)
+- **两级删除**:`evolution delete` / `proj rm` 只是**移入回收站**(登记墓碑,可 `restore` 复活);只有 `purge` 才是永久删除——不可逆、不备份,且只接受已在回收站里的对象。项目 purge 保留 `review_log` 留痕(准入精确率靠它回算),其进化资产只解绑不删除
 - **多端接入**:CLI + Web 面板 + REST API + MCP(Claude Code / Codex / DSH 插件),一条 `install` 向导接入
 
 ## 它解决了什么问题
@@ -27,47 +29,15 @@ l-avatar 把"你做过什么、定过什么、约束是什么"沉淀为持久记
 
 ## 架构总览
 
-l-avatar 将**访问层**(CLI / Web / REST API / MCP)与**核心逻辑**(记忆 / 项目 / 问答 / 监督,纯函数)以及**存储层与模型层**分离:
+l-avatar 将**访问层**(CLI / Web / REST API / MCP)与**后端服务**(准入闸门 + 核心逻辑,纯函数)以及**存储层与模型层**分离:
 
-```mermaid
-flowchart TB
-    subgraph 访问层["访问层 (任何设备 / 浏览器 / AI 工具)"]
-        CLI["CLI<br/>init / proj / remember / capture / evolution / review / recall / conflicts / ask / supervise"]
-        WEB["Web 面板<br/>记忆工作台(层级树+架构图) + 问答页<br/>FastAPI + 单页 HTML"]
-        API["REST API<br/>/api/ask /api/capture /api/organize /api/supervise ..."]
-        MCP["MCP<br/>stdio + HTTP(/mcp)<br/>Claude Code / Codex / DSH 接入"]
-    end
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/lavatar-architecture.dark.png">
+  <img alt="l-avatar 工程架构: 接入层(DSH 插件 / Web 面板 / AI 工具客户端 / CLI)→ 后端服务(鉴权后的 FastAPI REST 与 MCP Server、准入闸门、核心逻辑)→ 模型层(LLM API、Embedding)与存储(SQLite lavatar.db、内容寻址的进化资产库)" src="docs/diagrams/lavatar-architecture.light.png">
+</picture>
 
-    subgraph 核心["核心逻辑 (纯函数, 与访问层解耦)"]
-        MEM["记忆模块<br/>remember(C) / capture(B) / review / recall / conflicts / organize"]
-        PROJ["项目模块<br/>proj add / sync / rm / restore / spec 格式无关索引"]
-        CHAT["问答模块<br/>回顾环"]
-        SUPE["监督模块<br/>规范环"]
-    end
-
-    subgraph 存储["存储层"]
-        DB[("SQLite lavatar.db<br/>projects / sessions / insights / specs_index<br/>threads / messages / memory_links / recall_log<br/>project_removals / memories_fts")]
-        EVO[("data/evolution/ + evo_versions (服务器权威, 版本化)<br/>~/.lavatar/evolution/ 只是只读缓存, 由 [[evo:name.ext]] 链接")]
-    end
-
-    subgraph 模型["模型层 (云端 API, 不本地部署)"]
-        LLM["LLM<br/>提炼 / 问答 / 监督"]
-        EMB["Embedding<br/>向量化洞察用于召回"]
-    end
-
-    CLI --> MEM & PROJ & CHAT & SUPE
-    WEB --> MEM & PROJ & CHAT & SUPE
-    API --> MEM & PROJ & CHAT & SUPE
-    MCP --> MEM & PROJ & CHAT & SUPE
-    MEM --> DB & EVO
-    PROJ --> DB
-    CHAT --> DB
-    SUPE --> DB
-    PROJ -. 只读索引 .-> REPO["项目仓库<br/>.specs/ 与 doc/adr/ (权威内容)"]
-    MEM --> EMB & LLM
-    CHAT --> LLM
-    SUPE --> LLM
-```
+> 可交互版本——缩放/平移、搜索节点、导览章节(写路径 / 读路径 / 两级删除 / 四种接入方式)、明暗主题、导出 PNG 与 SVG:[`docs/diagrams/lavatar-architecture.html`](docs/diagrams/lavatar-architecture.html)。
+> 图由 [`docs/diagrams/lavatar-architecture.json`](docs/diagrams/lavatar-architecture.json) 生成,每个节点都绑定到它取证过的源码文件。
 
 > `BRAIN_LLM=dummy` 时模型层由内置离线后端替代, 无需网络与 API Key。
 
