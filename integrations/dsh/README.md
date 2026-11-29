@@ -5,6 +5,7 @@
 - **写侧（每轮自动 capture）**：DSH `turn/end` 把本轮「用户 + 助手」文本 **POST 到后端 `/api/capture`**，提炼为洞察（进草稿待确认）；
 - **读侧（会话开始注入）**：会话首轮 **GET 后端 `/api/bootstrap`** 取记忆文本 + 本包 skill 全文，注入上下文；
 - **「大脑看板」**：看板 iframe **后端面板**（后端 `lavatar web` serve，前后台同源），一键打开记忆工作台。
+  入口走 DSH 客户端**正规槽位**：侧边栏 `sidebar.panellist`（order 15，与「插件」「自动化任务」同级同组）+ 中心列 `main` keyed 面板（`key=lavatar`），不再是 DOM 注入；待确认弹窗走 `shell.overlay`。
 
 > 前后台同源：web 面板由**后端**（`lavatar web`）serve（`lavatar/frontend/*.html` + API 同源）；插件只做**写侧 capture + 读侧 bootstrap** 钩子，看板按钮直接 iframe `LAVATAR_WEB_URL`，无需插件内嵌前端/注入 `LAVATAR_API_BASE`/跨域。
 
@@ -72,5 +73,5 @@ ctx.on('session/event', (session, event) => { ... })   // (session, event)
 ## 参考
 
 - bundle 格式照 `~/.dsh/plugins/superdesign-skill-src/`：`package.json` 的 `dsh.bundle.patch` + `dsh/index.js`(导出 `name`/`apply`) + `dsh/cordis.patch.yml`。
-- client 面（双面包）照 `dshmarket` / `@linxin666/dsh-client-ui-task-board`：`exports["./client"]` + `dsh.client` 声明 + `window.__ModuleLoader__.load`。
+- client 面（双面包）：`exports["./client"]` + `dsh.client` 声明 + `window.__ModuleLoader__.load`；bundle 内用 `require('react')`（浏览器模块表提供）注册槽位 `sidebar.panellist` / `main` / `shell.overlay`，与官方插件同构。
 - 官方先例 `@deepseek-ai/dsh-session-telemetry` 用 `ctx.on("session/event", ...)`。
