@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "title": { "en": "l-avatar plugins", "zh": "l-avatar 插件" },
+  "description": {
+    "en": "Plugins published by the l-avatar project.",
+    "zh": "l-avatar 项目发布的 DSH 插件。"
+  },
+  "metadata": {
+    "categories": {
+      "memory": { "title": { "en": "Memory", "zh": "记忆" } }
+    },
+    "labels": {},
+    "sortKeys": {}
+  },
+  "plugins": [
+    {
+      "name": "@yueliudan/lavatar-memory-dsh",
+      "title": { "en": "l-avatar external brain", "zh": "外置大脑" },
+      "description": {
+        "en": "Captures every turn into the l-avatar memory server, injects memory on the first turn, and opens the memory workspace from a sidebar dashboard.",
+        "zh": "每轮对话自动 capture 到 l-avatar 外置大脑，会话首轮注入记忆，侧边栏「大脑看板」一键打开记忆工作台。"
+      },
+      "author": "yueliudan",
+      "homepage": "https://github.com/ljzRober/l-avatar",
+      "repository": {
+        "url": "https://github.com/ljzRober/l-avatar",
+        "directory": "integrations/dsh"
+      },
+      "metadata": {
+        "category": "memory",
+        "keywords": ["dsh-plugin", "memory", "external-brain", "lavatar"],
+        "labels": [],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.3.2",
+          "publishTimestamp": 1764420444,
+          "source": { "type": "npm", "registry": "https://registry.npmjs.org/" },
+          "engines": {}
+        },
+        {
+          "version": "0.3.0",
+          "publishTimestamp": 1764359360,
+          "source": { "type": "npm", "registry": "https://registry.npmjs.org/" },
+          "engines": {}
+        }
+      ]
+    }
+  ]
+}
